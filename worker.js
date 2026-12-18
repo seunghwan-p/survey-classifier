@@ -1,0 +1,47 @@
+export default {
+  async fetch(request, env) {
+    const ALLOWED_ORIGIN = "https://seunghwan-p.github.io";
+
+    const corsHeaders = {
+      "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
+      "Access-Control-Allow-Methods": "POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    };
+
+    // 브라우저의 OPTIONS 프리플라이트 요청 허용 (405 방지)
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: corsHeaders });
+    }
+
+    if (request.method !== "POST") {
+      return new Response("Method Not Allowed", { status: 405, headers: corsHeaders });
+    }
+
+    const body = await request.text();
+
+    try {
+      const apiResponse = await fetch("https://api.typesafe.ai/v1/classify", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${env.TYPESAFE_API_KEY}`,
+        },
+        body,
+      });
+
+      const responseBody = await apiResponse.text();
+      return new Response(responseBody, {
+        status: apiResponse.status,
+        headers: {
+          ...corsHeaders,
+          "Content-Type": apiResponse.headers.get("Content-Type") || "application/json",
+        },
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ error: err.message }), {
+        status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+  },
+};
