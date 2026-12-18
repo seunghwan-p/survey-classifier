@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Jev Survey Classifier - 다중 페이지 설문지 자동 분류기</title>
   <!-- Tailwind CSS -->
-  <script type="text/javascript" nonce="2ed32d9cc44b4bbd9d20b334fda" src="//local.adguard.org?ts=1797595234131&amp;type=content-script&amp;dmn=contribution.usercontent.google.com&amp;url=https%3A%2F%2Fcontribution.usercontent.google.com%2Fdownload%3Fc%3DCgxiYXJkX3N0b3JhZ2USUBINcmVzcG9uc2VfZGF0YRo_CjBjZDZjYmE0OTQ3ZWMzMmYxMDAwNjYyZTgyNWQ3MjllYTA3ZjU3YjU2ZjkwNDIxOTYSCxIHENGA6e_2BRgB%26filename%3DJev_Survey_Classifier-v7.html%26opi%3D103135050%26authuser%3D2&amp;app=com.apple.Safari&amp;css=3&amp;js=1&amp;rel=1&amp;rji=1&amp;sbe=1"></script><script type="text/javascript" nonce="2ed32d9cc44b4bbd9d20b334fda" src="//local.adguard.org?ts=1797595234131&amp;name=AdGuard%20Extra&amp;type=user-script"></script><script src="https://cdn.tailwindcss.com"></script>
+  <script type="text/javascript" nonce="2ed32d9cc44b4bbd9d20b334fda" src="//local.adguard.org?ts=1797595234131&amp;type=content-script&amp;dmn=contribution.usercontent.google.com&amp;url=https%3A%2F%2Fcontribution.usercontent.google.com%2Fdownload%3Fc%3DCgxiYXJkX3N0b3JhZ2USUBINcmVzcG9uc2VfZGF0YRo_CjA5ZGE3Y2VjOTk2YzBlNDk0MDAwNjYyZThjOWE2YThjOTAxNTZiODIzZjYyM2YxMzYSCxIHENGA6e_2BRgB%26filename%3DJev_Survey_Classifier-v8.html%26opi%3D103135050%26authuser%3D2&amp;app=com.apple.Safari&amp;css=3&amp;js=1&amp;rel=1&amp;rji=1&amp;sbe=1"></script><script type="text/javascript" nonce="2ed32d9cc44b4bbd9d20b334fda" src="//local.adguard.org?ts=1797595234131&amp;name=AdGuard%20Extra&amp;type=user-script"></script><script src="https://cdn.tailwindcss.com"></script>
   <!-- Pretendard Font -->
   <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css" />
   <!-- Lucide Icons -->
@@ -90,8 +90,8 @@
         <div class="min-w-0">
           <div class="flex items-center gap-2">
             <h1 class="text-sm sm:text-base font-bold text-slate-900 truncate">Jev Survey Classifier</h1>
-            <span id="modeBadge" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200 shrink-0">
-              <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>데모 모드
+            <span id="modeBadge" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Worker 연결 (jev-1.14)
             </span>
           </div>
           <p class="text-[11px] text-slate-500 truncate hidden sm:block">다중 페이지 설문지 자동 분류기</p>
@@ -400,7 +400,7 @@
       <div class="p-5 space-y-5">
         <div>
           <label class="block text-xs font-semibold text-slate-700 mb-1.5">TypeSafe AI (Jev) API 키</label>
-          <input type="password" id="apiKeyInput" placeholder="비워두면 데모(시뮬레이션) 모드로 동작합니다" class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 font-mono" />
+          <input type="password" id="apiKeyInput" placeholder="Worker 시크릿 사용 시 비워두셔도 됩니다" class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 font-mono" />
         </div>
 
         <div>
@@ -785,7 +785,7 @@
       groupingMode: 'filename', // 'filename' | 'fixed'
       settings: {
         apiKey: '',
-        apiEndpoint: 'https://api.typesafe.ai/v1/classify',
+        apiEndpoint: 'https://survey-classifier.hseung0131.workers.dev',
         model: 'jev-1.14',
         subjThreshold: 0.30,
         choiceThreshold: 0.85,
@@ -1617,7 +1617,9 @@
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${state.settings.apiKey}`,
+          ...(state.settings.apiKey && state.settings.apiKey.trim()
+            ? { 'Authorization': `Bearer ${state.settings.apiKey.trim()}` }
+            : {}),
         },
         body: JSON.stringify(payload),
       });
@@ -1641,7 +1643,9 @@
       const statusText = document.getElementById('processingStatusText');
       const pctText = document.getElementById('processingPercentText');
 
-      const useRealApi = Boolean(state.settings.apiKey && state.settings.apiKey.trim());
+      const endpoint = (state.settings.apiEndpoint || '').trim();
+      const isWorkerProxy = Boolean(endpoint && endpoint !== 'https://api.typesafe.ai/v1/classify');
+      const useRealApi = Boolean((state.settings.apiKey && state.settings.apiKey.trim()) || isWorkerProxy);
 
       btn.disabled = true;
       panel.classList.remove('hidden');
@@ -2190,9 +2194,13 @@
       state.settings.choiceThreshold = parseFloat(document.getElementById('choiceThresholdRange').value);
 
       const badge = document.getElementById('modeBadge');
+      const isWorker = state.settings.apiEndpoint && state.settings.apiEndpoint !== 'https://api.typesafe.ai/v1/classify';
       if (state.settings.apiKey) {
         badge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0';
         badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>API 연결 (${state.settings.model})`;
+      } else if (isWorker) {
+        badge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0';
+        badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Worker 연결 (${state.settings.model})`;
       } else {
         badge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200 shrink-0';
         badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>데모 모드`;
