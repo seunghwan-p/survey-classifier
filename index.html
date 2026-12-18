@@ -5,11 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Jev Survey Classifier - 다중 페이지 설문지 자동 분류기</title>
   <!-- Tailwind CSS -->
-  <script type="text/javascript" nonce="2ed32d9cc44b4bbd9d20b334fda" src="//local.adguard.org?ts=1797595234131&amp;type=content-script&amp;dmn=contribution.usercontent.google.com&amp;url=https%3A%2F%2Fcontribution.usercontent.google.com%2Fdownload%3Fc%3DCgxiYXJkX3N0b3JhZ2USUBINcmVzcG9uc2VfZGF0YRo_CjBkNzJiNThmZjlmNmI3ZmQyMDAwNjYyZTdkYTQ3NzYzZDAxYWY5OTgyY2YzNjU2ZDYSCxIHENGA6e_2BRgB%26filename%3DJev_Survey_Classifier-v5.html%26opi%3D103135050%26authuser%3D2&amp;app=com.apple.Safari&amp;css=3&amp;js=1&amp;rel=1&amp;rji=1&amp;sbe=1"></script><script type="text/javascript" nonce="2ed32d9cc44b4bbd9d20b334fda" src="//local.adguard.org?ts=1797595234131&amp;name=AdGuard%20Extra&amp;type=user-script"></script><script src="https://cdn.tailwindcss.com"></script>
+  <script type="text/javascript" nonce="2ed32d9cc44b4bbd9d20b334fda" src="//local.adguard.org?ts=1797595234131&amp;type=content-script&amp;dmn=contribution.usercontent.google.com&amp;url=https%3A%2F%2Fcontribution.usercontent.google.com%2Fdownload%3Fc%3DCgxiYXJkX3N0b3JhZ2USUBINcmVzcG9uc2VfZGF0YRo_CjBjZDZjYmE0OTQ3ZWMzMmYxMDAwNjYyZTgyNWQ3MjllYTA3ZjU3YjU2ZjkwNDIxOTYSCxIHENGA6e_2BRgB%26filename%3DJev_Survey_Classifier-v7.html%26opi%3D103135050%26authuser%3D2&amp;app=com.apple.Safari&amp;css=3&amp;js=1&amp;rel=1&amp;rji=1&amp;sbe=1"></script><script type="text/javascript" nonce="2ed32d9cc44b4bbd9d20b334fda" src="//local.adguard.org?ts=1797595234131&amp;name=AdGuard%20Extra&amp;type=user-script"></script><script src="https://cdn.tailwindcss.com"></script>
   <!-- Pretendard Font -->
   <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css" />
   <!-- Lucide Icons -->
   <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- SheetJS for Excel (.xlsx) Export -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script>
     tailwind.config = {
       theme: {
@@ -139,7 +141,16 @@
           <h2 class="text-xl font-bold text-slate-900">문항 및 페이지 매핑 세팅</h2>
           <p class="text-sm text-slate-500 mt-1">설문 1세트당 총 페이지 수와 각 문항이 위치한 페이지를 지정하면, 페이지별로 필요한 질문만 Jev API에 묶어 전송합니다.</p>
         </div>
-        <div class="flex items-center gap-2 shrink-0">
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <button onclick="saveTemplateJson()" class="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs sm:text-sm font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors shadow-sm">
+            <i data-lucide="save" class="w-4 h-4 text-slate-500"></i>
+            템플릿 저장
+          </button>
+          <button onclick="triggerLoadTemplate()" class="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs sm:text-sm font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors shadow-sm">
+            <i data-lucide="folder-open" class="w-4 h-4 text-slate-500"></i>
+            템플릿 불러오기
+          </button>
+          <input type="file" id="templateFileInput" accept=".json,application/json" class="hidden" onchange="loadTemplateJson(event)" />
           <button onclick="addQuestion()" class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-white bg-brand-600 rounded-lg hover:bg-brand-700 transition-colors shadow-sm">
             <i data-lucide="plus" class="w-4 h-4"></i>
             문항 추가
@@ -349,9 +360,13 @@
               <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
               결과 초기화
             </button>
-            <button onclick="downloadCSV()" class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 transition-colors shadow-sm">
-              <i data-lucide="download" class="w-3.5 h-3.5"></i>
-              CSV 다운로드 (엑셀용)
+            <button onclick="downloadCSV()" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors shadow-sm">
+              <i data-lucide="file-text" class="w-3.5 h-3.5 text-slate-500"></i>
+              CSV
+            </button>
+            <button onclick="downloadExcel()" class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 transition-colors shadow-sm">
+              <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>
+              엑셀(.xlsx) 다운로드
             </button>
           </div>
         </div>
@@ -386,6 +401,12 @@
         <div>
           <label class="block text-xs font-semibold text-slate-700 mb-1.5">TypeSafe AI (Jev) API 키</label>
           <input type="password" id="apiKeyInput" placeholder="비워두면 데모(시뮬레이션) 모드로 동작합니다" class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 font-mono" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1.5">API 엔드포인트 URL</label>
+          <input type="url" id="apiEndpointInput" placeholder="https://api.typesafe.ai/v1/classify" class="w-full px-3.5 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 font-mono" />
+          <p class="text-[11px] text-slate-400 mt-1">CORS 차단 시 프록시 URL 또는 실제 TypeSafe AI 엔드포인트로 변경할 수 있습니다.</p>
         </div>
 
         <div>
@@ -764,6 +785,7 @@
       groupingMode: 'filename', // 'filename' | 'fixed'
       settings: {
         apiKey: '',
+        apiEndpoint: 'https://api.typesafe.ai/v1/classify',
         model: 'jev-1.14',
         subjThreshold: 0.30,
         choiceThreshold: 0.85,
@@ -866,10 +888,16 @@
             <div class="md:col-span-12">
               <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
                 <label class="block text-[11px] font-semibold text-slate-500">선택 보기 (쉼표로 구분 · <code>1~100</code> 입력 가능)</label>
-                <button type="button" onclick="fillChoiceRange(${idx}, 1, 100)" class="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-md transition-colors">
-                  <i data-lucide="hash" class="w-3 h-3"></i>
-                  1~100 자동 채우기
-                </button>
+                <div class="flex items-center gap-1.5">
+                  <input type="number" id="autoFillCount_${idx}" min="1" max="200" value="5" placeholder="숫자" class="w-16 px-2 py-0.5 text-[11px] font-semibold text-center border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600" />
+                  <button type="button" onclick="fillChoiceFromInput(${idx})" class="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-md transition-colors">
+                    <i data-lucide="hash" class="w-3 h-3"></i>
+                    자동 입력
+                  </button>
+                  <button type="button" onclick="fillChoiceRange(${idx}, 1, 100)" class="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-md transition-colors">
+                    1~100
+                  </button>
+                </div>
               </div>
               <input type="text" value="${escapeHtml(q.options.join(', '))}" onchange="updateQuestionField(${idx}, 'options', this.value)" placeholder="예: 매우 만족, 만족, 보통 또는 1~100" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600" />
               <div class="flex flex-wrap items-center justify-between gap-2 mt-2">
@@ -1005,10 +1033,84 @@
       return result;
     }
 
+    function fillChoiceFromInput(idx) {
+      const input = document.getElementById(`autoFillCount_${idx}`);
+      const n = parseInt(input ? input.value : '', 10);
+      if (isNaN(n) || n < 1 || n > 200) {
+        showToast('1에서 200 사이의 숫자를 입력해 주세요.', 'warning');
+        return;
+      }
+      fillChoiceRange(idx, 1, n);
+    }
+
     function fillChoiceRange(idx, start, end) {
       state.questions[idx].options = Array.from({ length: end - start + 1 }, (_, i) => String(start + i));
       renderQuestions();
       showToast(`문항 ${state.questions[idx].id}에 ${start}~${end} 보기를 채웠습니다.`, 'success');
+    }
+
+    // ---- Template Save & Load (JSON) ----
+    function saveTemplateJson() {
+      const template = {
+        version: 'jev-survey-template-v1',
+        savedAt: new Date().toISOString(),
+        totalPages: state.totalPages,
+        groupingMode: state.groupingMode,
+        settings: {
+          model: state.settings.model,
+          subjThreshold: state.settings.subjThreshold,
+          choiceThreshold: state.settings.choiceThreshold,
+        },
+        questions: state.questions,
+      };
+      const blob = new Blob([JSON.stringify(template, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `jev_survey_template_${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast('현재 문항 템플릿이 JSON 파일로 저장되었습니다.', 'success');
+    }
+
+    function triggerLoadTemplate() {
+      const input = document.getElementById('templateFileInput');
+      if (input) input.click();
+    }
+
+    function loadTemplateJson(event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const data = JSON.parse(e.target.result);
+          if (!Array.isArray(data.questions) || data.questions.length === 0) {
+            throw new Error('올바른 문항 목록(questions)이 없습니다.');
+          }
+          state.totalPages = Math.max(1, Math.min(20, Number(data.totalPages) || 3));
+          if (data.groupingMode === 'filename' || data.groupingMode === 'fixed') {
+            state.groupingMode = data.groupingMode;
+          }
+          if (data.settings) {
+            if (data.settings.model) state.settings.model = data.settings.model;
+            if (typeof data.settings.subjThreshold === 'number') state.settings.subjThreshold = data.settings.subjThreshold;
+            if (typeof data.settings.choiceThreshold === 'number') state.settings.choiceThreshold = data.settings.choiceThreshold;
+          }
+          state.questions = data.questions;
+          if (totalPagesDD) totalPagesDD.setValue(String(state.totalPages));
+          renderQuestions();
+          renderGroupingModeDropdown();
+          regroupFiles();
+          showToast(`템플릿(${state.questions.length}개 문항, ${state.totalPages}페이지)을 불러왔습니다.`, 'success');
+        } catch (err) {
+          showToast(`템플릿 불러오기 실패: ${err.message}`, 'error');
+        }
+      };
+      reader.readAsText(file, 'utf-8');
+      event.target.value = '';
     }
 
     function updateQuestionField(idx, field, value) {
@@ -1469,6 +1571,67 @@
       showToast('샘플 다중 페이지 설문 4세트(정상 2, 검수필요 1, 누락 1)를 불러왔습니다.', 'success');
     }
 
+    // ---- Helper: Build Jev API Payload for a Single Page ----
+    function buildQuestionsPayloadForPage(pageNum, pageQs) {
+      const questionsObj = {};
+      pageQs.forEach(q => {
+        if (q.type === 'choice') {
+          const opts = [...q.options];
+          if (q.detectAnomaly) {
+            if (!opts.includes('미체크')) opts.push('미체크');
+            if (!opts.includes('중복체크')) opts.push('중복체크');
+          }
+          questionsObj[q.id] = {
+            type: 'choice',
+            prompt: `[${pageNum}p] ${q.title} 문항에서 체크된 보기를 고르세요.`,
+            options: opts,
+          };
+        } else if (q.type === 'age') {
+          questionsObj[q.id] = {
+            type: 'choice',
+            prompt: `[${pageNum}p] ${q.title} 칸에 적힌 손글씨 숫자는 몇 살입니까?`,
+            options: [...AGE_OPTIONS, '미작성', '판독불가'],
+          };
+        } else {
+          questionsObj[q.id] = {
+            type: 'noul',
+            prompt: `[${pageNum}p] ${q.prompt || '주관식 칸에 손글씨가 있습니까?'}`,
+          };
+        }
+      });
+      return questionsObj;
+    }
+
+    // ---- Real API Call for One Page ----
+    async function callJevApiForPage(file, pageNum, pageQs) {
+      const base64Data = file.dataUrl.includes(',') ? file.dataUrl.split(',')[1] : file.dataUrl;
+      const payload = {
+        model: state.settings.model,
+        state: {
+          image: base64Data,
+        },
+        questions: buildQuestionsPayloadForPage(pageNum, pageQs),
+      };
+
+      const res = await fetch(state.settings.apiEndpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${state.settings.apiKey}`,
+        },
+        body: JSON.stringify(payload),
+      });
+
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        throw new Error(`HTTP ${res.status} ${res.statusText}${errText ? ' - ' + errText.slice(0, 120) : ''}`);
+      }
+
+      const data = await res.json();
+      // Flexible response parsing (supports { answers: {...} }, { results: {...} }, or direct map)
+      return data.answers || data.results || data;
+    }
+
     // ---- Batch Classification ----
     async function startBatchClassification() {
       if (!state.groups.length) return;
@@ -1478,18 +1641,24 @@
       const statusText = document.getElementById('processingStatusText');
       const pctText = document.getElementById('processingPercentText');
 
+      const useRealApi = Boolean(state.settings.apiKey && state.settings.apiKey.trim());
+
       btn.disabled = true;
       panel.classList.remove('hidden');
       state.results = [];
 
       const total = state.groups.length;
+      let apiErrorCount = 0;
+      let firstErrorMsg = '';
+
       for (let i = 0; i < total; i++) {
         const g = state.groups[i];
         const pct = Math.round(((i + 1) / total) * 100);
-        statusText.textContent = `(${i + 1}/${total}) 응답자 ${g.respondentId} (${g.pages.length}장) 분류 중...`;
+        statusText.textContent = useRealApi
+          ? `(${i + 1}/${total}) [실제 API] 응답자 ${g.respondentId} (${g.pages.length}장) 호출 중...`
+          : `(${i + 1}/${total}) [데모] 응답자 ${g.respondentId} (${g.pages.length}장) 시뮬레이션 중...`;
         bar.style.width = `${pct}%`;
         pctText.textContent = `${pct}%`;
-        await new Promise(r => setTimeout(r, 320));
 
         const pagesMap = {};
         let sampleMeta = null;
@@ -1501,37 +1670,86 @@
         const answers = {};
         let hasReviewIssue = false;
 
-        state.questions.forEach(q => {
-          if (!pagesMap[q.page]) {
-            answers[q.id] = { value: '페이지 누락', confidence: 0, page: q.page };
-            return;
-          }
-
-          if (q.type === 'age') {
-            const val = sampleMeta ? sampleMeta.age : String(20 + Math.floor(Math.random() * 40));
-            const conf = sampleMeta && sampleMeta.lowAgeConf
-              ? +(0.64 + Math.random() * 0.14).toFixed(2)
-              : +(0.88 + Math.random() * 0.11).toFixed(2);
-            answers[q.id] = { value: val, confidence: conf, page: q.page };
-            if (conf < state.settings.choiceThreshold) hasReviewIssue = true;
-          } else if (q.type === 'choice') {
-            const val = sampleMeta && sampleMeta[q.id]
-              ? sampleMeta[q.id]
-              : q.options[Math.floor(Math.random() * q.options.length)];
-            const conf = +(0.86 + Math.random() * 0.13).toFixed(2);
-            answers[q.id] = { value: val, confidence: conf, page: q.page };
-            if (conf < state.settings.choiceThreshold || val === '미체크' || val === '중복체크') {
-              hasReviewIssue = true;
+        if (useRealApi) {
+          // Group questions by page and call real Jev API once per page
+          const uniquePages = [...new Set(state.questions.map(q => q.page))];
+          for (const pNum of uniquePages) {
+            const pageQs = state.questions.filter(q => q.page === pNum);
+            const file = pagesMap[pNum];
+            if (!file) {
+              pageQs.forEach(q => {
+                answers[q.id] = { value: '페이지 누락', confidence: 0, page: pNum };
+              });
+              continue;
             }
-          } else {
-            const prob = sampleMeta
-              ? (sampleMeta.hasSubj ? +(0.68 + Math.random() * 0.25).toFixed(2) : +(0.04 + Math.random() * 0.14).toFixed(2))
-              : (Math.random() < 0.3 ? +(0.38 + Math.random() * 0.5).toFixed(2) : +(0.03 + Math.random() * 0.18).toFixed(2));
-            const val = prob >= state.settings.subjThreshold ? '확인 필요' : '없음';
-            answers[q.id] = { value: val, confidence: prob, page: q.page };
-            if (val === '확인 필요') hasReviewIssue = true;
+            try {
+              const apiResult = await callJevApiForPage(file, pNum, pageQs);
+              pageQs.forEach(q => {
+                const raw = apiResult[q.id];
+                let val = '판독불가';
+                let conf = 0;
+                if (raw && typeof raw === 'object') {
+                  val = raw.value ?? raw.answer ?? raw.label ?? (raw.probability !== undefined ? (raw.probability >= state.settings.subjThreshold ? '확인 필요' : '없음') : '판독불가');
+                  conf = Number(raw.confidence ?? raw.score ?? raw.probability ?? 0);
+                } else if (raw !== undefined && raw !== null) {
+                  val = String(raw);
+                  conf = 1;
+                }
+                if (q.type === 'noul' && (raw?.probability !== undefined || typeof raw?.score === 'number')) {
+                  const prob = Number(raw.probability ?? raw.score ?? conf);
+                  conf = prob;
+                  val = prob >= state.settings.subjThreshold ? '확인 필요' : '없음';
+                  if (val === '확인 필요') hasReviewIssue = true;
+                } else {
+                  if (conf < state.settings.choiceThreshold || val === '미체크' || val === '중복체크' || val === '판독불가') {
+                    hasReviewIssue = true;
+                  }
+                }
+                answers[q.id] = { value: String(val), confidence: isNaN(conf) ? 0 : conf, page: pNum };
+              });
+            } catch (err) {
+              apiErrorCount++;
+              if (!firstErrorMsg) firstErrorMsg = err.message;
+              hasReviewIssue = true;
+              pageQs.forEach(q => {
+                answers[q.id] = { value: 'API 오류', confidence: 0, page: pNum };
+              });
+            }
           }
-        });
+        } else {
+          // Demo simulation mode
+          await new Promise(r => setTimeout(r, 320));
+          state.questions.forEach(q => {
+            if (!pagesMap[q.page]) {
+              answers[q.id] = { value: '페이지 누락', confidence: 0, page: q.page };
+              return;
+            }
+            if (q.type === 'age') {
+              const val = sampleMeta ? sampleMeta.age : String(20 + Math.floor(Math.random() * 40));
+              const conf = sampleMeta && sampleMeta.lowAgeConf
+                ? +(0.64 + Math.random() * 0.14).toFixed(2)
+                : +(0.88 + Math.random() * 0.11).toFixed(2);
+              answers[q.id] = { value: val, confidence: conf, page: q.page };
+              if (conf < state.settings.choiceThreshold) hasReviewIssue = true;
+            } else if (q.type === 'choice') {
+              const val = sampleMeta && sampleMeta[q.id]
+                ? sampleMeta[q.id]
+                : q.options[Math.floor(Math.random() * q.options.length)];
+              const conf = +(0.86 + Math.random() * 0.13).toFixed(2);
+              answers[q.id] = { value: val, confidence: conf, page: q.page };
+              if (conf < state.settings.choiceThreshold || val === '미체크' || val === '중복체크') {
+                hasReviewIssue = true;
+              }
+            } else {
+              const prob = sampleMeta
+                ? (sampleMeta.hasSubj ? +(0.68 + Math.random() * 0.25).toFixed(2) : +(0.04 + Math.random() * 0.14).toFixed(2))
+                : (Math.random() < 0.3 ? +(0.38 + Math.random() * 0.5).toFixed(2) : +(0.03 + Math.random() * 0.18).toFixed(2));
+              const val = prob >= state.settings.subjThreshold ? '확인 필요' : '없음';
+              answers[q.id] = { value: val, confidence: prob, page: q.page };
+              if (val === '확인 필요') hasReviewIssue = true;
+            }
+          });
+        }
 
         let finalStatus = '완료';
         if (g.missingPages.length > 0) finalStatus = '페이지 누락';
@@ -1549,8 +1767,13 @@
         });
       }
 
-      statusText.textContent = '일괄 분류 완료! 대시보드로 이동합니다.';
-      showToast(`${total}명의 설문 분류가 완료되었습니다.`, 'success');
+      if (apiErrorCount > 0) {
+        statusText.textContent = `일부 API 호출 오류(${apiErrorCount}건)가 발생했습니다.`;
+        showToast(`API 호출 오류: ${firstErrorMsg}`, 'error');
+      } else {
+        statusText.textContent = useRealApi ? '실제 API 일괄 분류 완료! 대시보드로 이동합니다.' : '데모 일괄 분류 완료! 대시보드로 이동합니다.';
+        showToast(`${total}명의 설문 분류가 완료되었습니다.`, 'success');
+      }
 
       setTimeout(() => {
         panel.classList.add('hidden');
@@ -1698,6 +1921,68 @@
       a.remove();
       URL.revokeObjectURL(url);
       showToast('엑셀 호환 CSV가 다운로드되었습니다.', 'success');
+    }
+
+    function downloadExcel() {
+      if (!state.results.length) {
+        showToast('추출할 결과가 없습니다.', 'warning');
+        return;
+      }
+      if (typeof XLSX === 'undefined') {
+        showToast('엑셀 라이브러리 로드에 실패했습니다. CSV로 다운로드해 주세요.', 'error');
+        return;
+      }
+
+      const nonSubj = state.questions.filter(q => q.type !== 'noul');
+      const subjQ = state.questions.find(q => q.type === 'noul');
+
+      // Sheet 1: Results
+      const headerRow = [
+        '응답자 ID',
+        '스캔 장수',
+        '상태',
+        ...nonSubj.map(q => `${q.title} (${q.id})`),
+        ...(subjQ ? [`${subjQ.title} (${subjQ.id})`] : []),
+        '검수자 메모',
+      ];
+      const dataRows = state.results.map(r => [
+        r.respondentId,
+        `${r.pageCount}/${r.expectedPages}`,
+        r.status,
+        ...nonSubj.map(q => r.answers[q.id]?.value ?? ''),
+        ...(subjQ ? [r.answers[subjQ.id]?.value ?? ''] : []),
+        r.memo || '',
+      ]);
+
+      const wsResults = XLSX.utils.aoa_to_sheet([headerRow, ...dataRows]);
+      wsResults['!cols'] = headerRow.map((h, idx) => ({
+        wch: idx === headerRow.length - 1 ? 28 : Math.max(12, String(h).length + 4),
+      }));
+
+      // Sheet 2: Summary
+      const total = state.results.length;
+      const done = state.results.filter(r => r.status === '완료').length;
+      const review = state.results.filter(r => r.status === '검수 필요').length;
+      const missing = state.results.filter(r => r.status === '페이지 누락').length;
+      const summaryRows = [
+        ['항목', '값'],
+        ['추출 일시', new Date().toLocaleString('ko-KR')],
+        ['전체 응답자 수', total],
+        ['자동 완료', done],
+        ['검수 필요', review],
+        ['페이지 누락', missing],
+        ['설문 1세트당 페이지 수', state.totalPages],
+        ['문항 수', state.questions.length],
+      ];
+      const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows);
+      wsSummary['!cols'] = [{ wch: 24 }, { wch: 22 }];
+
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, wsResults, '분류 결과');
+      XLSX.utils.book_append_sheet(wb, wsSummary, '요약');
+
+      XLSX.writeFile(wb, `jev_survey_results_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      showToast('엑셀(.xlsx) 파일이 다운로드되었습니다.', 'success');
     }
 
     // ---- Review Slide-Over Panel ----
@@ -1866,6 +2151,7 @@
     // ---- Settings Modal ----
     function openSettingsModal() {
       document.getElementById('apiKeyInput').value = state.settings.apiKey;
+      document.getElementById('apiEndpointInput').value = state.settings.apiEndpoint;
       modelSelectDD = createCustomDropdown({
         container: document.getElementById('modelSelectDropdown'),
         value: state.settings.model,
@@ -1898,6 +2184,7 @@
 
     function saveSettings() {
       state.settings.apiKey = document.getElementById('apiKeyInput').value.trim();
+      state.settings.apiEndpoint = document.getElementById('apiEndpointInput').value.trim() || 'https://api.typesafe.ai/v1/classify';
       if (modelSelectDD) state.settings.model = modelSelectDD.getValue();
       state.settings.subjThreshold = parseFloat(document.getElementById('subjThresholdRange').value);
       state.settings.choiceThreshold = parseFloat(document.getElementById('choiceThresholdRange').value);
