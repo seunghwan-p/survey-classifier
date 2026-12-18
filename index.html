@@ -1,0 +1,1905 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Jev Survey Classifier - 다중 페이지 설문지 자동 분류기</title>
+  <!-- Tailwind CSS -->
+  <script type="text/javascript" nonce="2ed32d9cc44b4bbd9d20b334fda" src="//local.adguard.org?ts=1797595234131&amp;type=content-script&amp;dmn=contribution.usercontent.google.com&amp;url=https%3A%2F%2Fcontribution.usercontent.google.com%2Fdownload%3Fc%3DCgxiYXJkX3N0b3JhZ2USUBINcmVzcG9uc2VfZGF0YRo_CjA3MzRmZjkzMTZmYjM3N2UyMDAwNjYyZTdhODE2YjI4MDA4ZWI2MzRlODIwNDQxZTkSCxIHENGA6e_2BRgB%26filename%3DJev_Survey_Classifier-v4.html%26opi%3D103135050%26authuser%3D2&amp;app=com.apple.Safari&amp;css=3&amp;js=1&amp;rel=1&amp;rji=1&amp;sbe=1"></script><script type="text/javascript" nonce="2ed32d9cc44b4bbd9d20b334fda" src="//local.adguard.org?ts=1797595234131&amp;name=AdGuard%20Extra&amp;type=user-script"></script><script src="https://cdn.tailwindcss.com"></script>
+  <!-- Pretendard Font -->
+  <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css" />
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Pretendard Variable"', 'Pretendard', '-apple-system', 'BlinkMacSystemFont', 'system-ui', 'Roboto', '"Helvetica Neue"', '"Segoe UI"', '"Apple SD Gothic Neo"', '"Noto Sans KR"', 'sans-serif'],
+          },
+          colors: {
+            brand: {
+              50: '#eff6ff',
+              100: '#dbeafe',
+              500: '#3b82f6',
+              600: '#2563eb',
+              700: '#1d4ed8',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #f8fafc; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    .fade-in { animation: fadeIn 0.2s ease-out; }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .slide-in-right { animation: slideInRight 0.24s cubic-bezier(0.16, 1, 0.3, 1); }
+    @keyframes slideInRight {
+      from { transform: translateX(100%); }
+      to { transform: translateX(0); }
+    }
+    input[type="range"] { accent-color: #2563eb; }
+
+    /* Enhanced Custom Dropdown Animations & Styling */
+    .cd-menu {
+      transform-origin: top center;
+      animation: cdFadeDown 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+      box-shadow: 0 12px 32px -6px rgba(15, 23, 42, 0.14), 0 4px 12px -4px rgba(15, 23, 42, 0.06);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+    .cd-menu.cd-up {
+      transform-origin: bottom center;
+      animation: cdFadeUp 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    @keyframes cdFadeDown {
+      from { opacity: 0; transform: translateY(-6px) scale(0.96); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    @keyframes cdFadeUp {
+      from { opacity: 0; transform: translateY(6px) scale(0.96); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .cd-scroll::-webkit-scrollbar { width: 5px; }
+    .cd-scroll::-webkit-scrollbar-track { background: transparent; }
+    .cd-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; }
+    .cd-scroll::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 font-sans antialiased min-h-screen flex flex-col">
+
+  <!-- Toast Notification Container -->
+  <div id="toastContainer" class="fixed bottom-5 right-5 z-[100] flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- Top Header -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-brand-600 text-white flex items-center justify-center shadow-sm shrink-0">
+          <i data-lucide="layers" class="w-5 h-5"></i>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h1 class="text-sm sm:text-base font-bold text-slate-900 truncate">Jev Survey Classifier</h1>
+            <span id="modeBadge" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200 shrink-0">
+              <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>데모 모드
+            </span>
+          </div>
+          <p class="text-[11px] text-slate-500 truncate hidden sm:block">다중 페이지 설문지 자동 분류기</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 shrink-0">
+        <button onclick="openSettingsModal()" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 hover:border-slate-300 transition-colors shadow-sm">
+          <i data-lucide="sliders-horizontal" class="w-4 h-4 text-slate-500"></i>
+          <span class="hidden sm:inline">API · 임계값 설정</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Step Navigation Bar -->
+    <div class="border-t border-slate-100 bg-slate-50/70">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <nav class="flex space-x-1 sm:space-x-2 overflow-x-auto py-2" aria-label="Tabs">
+          <button onclick="switchTab(1)" id="tabBtn1" class="tab-btn flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all whitespace-nowrap">
+            <span class="step-num w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold">1</span>
+            <span>문항 및 페이지 세팅</span>
+          </button>
+          <i data-lucide="chevron-right" class="w-4 h-4 text-slate-300 self-center shrink-0"></i>
+          <button onclick="switchTab(2)" id="tabBtn2" class="tab-btn flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all whitespace-nowrap">
+            <span class="step-num w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold">2</span>
+            <span>다중 업로드 & 그룹핑</span>
+            <span id="groupCountBadge" class="hidden ml-0.5 px-1.5 rounded-full text-[11px] bg-brand-100 text-brand-700">0</span>
+          </button>
+          <i data-lucide="chevron-right" class="w-4 h-4 text-slate-300 self-center shrink-0"></i>
+          <button onclick="switchTab(3)" id="tabBtn3" class="tab-btn flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all whitespace-nowrap">
+            <span class="step-num w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold">3</span>
+            <span>결과 및 검수 대시보드 (1인 1행)</span>
+            <span id="resultCountBadge" class="hidden ml-0.5 px-1.5 rounded-full text-[11px] bg-slate-200 text-slate-700">0</span>
+          </button>
+        </nav>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+
+    <!-- ==================== TAB 1: 문항 및 페이지 세팅 ==================== -->
+    <section id="tab1" class="fade-in space-y-6">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 class="text-xl font-bold text-slate-900">문항 및 페이지 매핑 세팅</h2>
+          <p class="text-sm text-slate-500 mt-1">설문 1세트당 총 페이지 수와 각 문항이 위치한 페이지를 지정하면, 페이지별로 필요한 질문만 Jev API에 묶어 전송합니다.</p>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button onclick="addQuestion()" class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-white bg-brand-600 rounded-lg hover:bg-brand-700 transition-colors shadow-sm">
+            <i data-lucide="plus" class="w-4 h-4"></i>
+            문항 추가
+          </button>
+        </div>
+      </div>
+
+      <!-- Total Pages Config Card -->
+      <div class="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-brand-50 text-brand-600 border border-brand-100 flex items-center justify-center shrink-0">
+            <i data-lucide="book-open" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h3 class="text-sm font-bold text-slate-900">설문 1세트당 총 페이지 수</h3>
+            <p class="text-xs text-slate-500">고정 분할 및 페이지 누락 경고를 판단하는 기준 장수입니다.</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <button onclick="setTotalPages(state.totalPages - 1)" class="w-9 h-9 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 hover:border-slate-300 flex items-center justify-center font-bold text-slate-700 transition-colors active:scale-95">-</button>
+          <div id="totalPagesDropdown" class="w-32"></div>
+          <button onclick="setTotalPages(state.totalPages + 1)" class="w-9 h-9 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 hover:border-slate-300 flex items-center justify-center font-bold text-slate-700 transition-colors active:scale-95">+</button>
+        </div>
+      </div>
+
+      <!-- Questions List -->
+      <div class="space-y-3">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-semibold text-slate-700 flex items-center gap-2">
+            <i data-lucide="list-checks" class="w-4 h-4 text-brand-600"></i>
+            문항 목록 (<span class="text-brand-700">Choice</span> 객관식 · <span class="text-violet-700">Age</span> 1~100 · <span class="text-amber-700">Noul</span> 주관식 유무)
+          </h3>
+          <span id="questionCountLabel" class="text-xs text-slate-500">총 5개 문항</span>
+        </div>
+
+        <div id="questionsList" class="space-y-3">
+          <!-- Rendered by JS -->
+        </div>
+      </div>
+
+      <!-- Live Payload Preview -->
+      <div class="bg-slate-900 text-slate-100 rounded-xl overflow-hidden border border-slate-800 shadow-sm">
+        <div class="px-4 py-3 bg-slate-800/90 border-b border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div class="flex items-center gap-2 flex-wrap">
+            <i data-lucide="code-2" class="w-4 h-4 text-emerald-400"></i>
+            <span class="text-xs font-semibold text-slate-200">실시간 Jev API 요청 JSON 페이로드 (페이지별 분리 호출 구조)</span>
+          </div>
+          <button onclick="copyPayloadJson()" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold bg-slate-700 hover:bg-slate-600 rounded-lg text-slate-100 transition-colors self-start sm:self-auto">
+            <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+            JSON 복사
+          </button>
+        </div>
+        <pre id="payloadJsonContent" class="p-4 text-xs font-mono overflow-x-auto leading-relaxed text-sky-200 max-h-80"></pre>
+      </div>
+
+      <!-- Footer CTA -->
+      <div class="flex items-center justify-between pt-2">
+        <button onclick="resetDefaultQuestions()" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors">
+          <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+          기본 예시 5문항으로 초기화
+        </button>
+        <button onclick="switchTab(2)" class="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors shadow-sm">
+          <span>다중 업로드 & 그룹핑으로 이동</span>
+          <i data-lucide="arrow-right" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: 다중 파일 업로드 & 그룹핑 ==================== -->
+    <section id="tab2" class="hidden fade-in space-y-6">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 class="text-xl font-bold text-slate-900">다중 파일 업로드 & 페이지 그룹핑</h2>
+          <p class="text-sm text-slate-500 mt-1">응답자 1명당 여러 장의 스캔본을 자동으로 묶고, 양면 스캔 회전 보정 및 누락 페이지를 점검하세요.</p>
+        </div>
+        <button onclick="loadSampleSurveySets()" class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-brand-700 bg-brand-50 border border-brand-200 rounded-lg hover:bg-brand-100 transition-colors shrink-0">
+          <i data-lucide="sparkles" class="w-4 h-4"></i>
+          샘플 다중 페이지 설문 4세트 불러오기
+        </button>
+      </div>
+
+      <!-- Grouping Strategy Selector -->
+      <div class="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 shadow-sm">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <h3 class="text-sm font-bold text-slate-900">페이지 그룹핑 방식</h3>
+            <p class="text-xs text-slate-500 mt-0.5">업로드된 이미지를 응답자 ID별로 묶는 기준을 선택하세요.</p>
+          </div>
+          <div id="groupingModeDropdown" class="w-full md:w-80"></div>
+        </div>
+      </div>
+
+      <!-- Dropzone -->
+      <div id="dropzone" class="relative border-2 border-dashed border-slate-300 bg-white rounded-2xl p-8 sm:p-10 text-center hover:border-brand-500 hover:bg-brand-50/30 transition-all cursor-pointer group">
+        <input type="file" id="fileInput" multiple accept="image/png,image/jpeg,image/jpg" class="hidden" onchange="handleFileSelect(event)" />
+        <div class="mx-auto w-14 h-14 rounded-2xl bg-slate-100 group-hover:bg-brand-100 text-slate-500 group-hover:text-brand-600 flex items-center justify-center transition-colors mb-3">
+          <i data-lucide="upload-cloud" class="w-7 h-7"></i>
+        </div>
+        <h3 class="text-base font-bold text-slate-900">스캔된 설문지 이미지(PNG/JPG)를 드래그하거나 클릭하세요</h3>
+        <p class="text-xs text-slate-500 mt-1">여러 응답자의 모든 페이지를 한 번에 선택해 올릴 수 있습니다.</p>
+      </div>
+
+      <!-- Grouped Respondents List -->
+      <div class="space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <h3 class="text-sm font-bold text-slate-800">그룹핑 결과 (응답자 세트)</h3>
+            <span id="groupsSummaryBadge" class="px-2 py-0.5 text-xs font-semibold bg-slate-200 text-slate-700 rounded-full">0세트 · 총 0장</span>
+          </div>
+          <button onclick="clearAllFiles()" id="clearFilesBtn" class="hidden text-xs font-semibold text-rose-600 hover:text-rose-700 hover:underline">전체 초기화</button>
+        </div>
+
+        <div id="emptyGroupsState" class="bg-white border border-slate-200 rounded-xl p-10 text-center shadow-sm">
+          <p class="text-sm text-slate-400">업로드된 파일이 없습니다. 이미지를 올리거나 상단의 <strong>'샘플 다중 페이지 설문 4세트 불러오기'</strong>를 눌러보세요.</p>
+        </div>
+
+        <div id="groupsContainer" class="space-y-3">
+          <!-- Rendered by JS -->
+        </div>
+      </div>
+
+      <!-- Progress Bar -->
+      <div id="processingPanel" class="hidden bg-white border border-brand-200 rounded-xl p-5 shadow-sm space-y-3">
+        <div class="flex items-center justify-between text-sm">
+          <div class="flex items-center gap-2 font-semibold text-brand-700">
+            <i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i>
+            <span id="processingStatusText">Jev AI 일괄 분류 실행 중...</span>
+          </div>
+          <span id="processingPercentText" class="font-mono font-bold text-brand-700">0%</span>
+        </div>
+        <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+          <div id="processingBar" class="h-full bg-brand-600 rounded-full transition-all duration-300" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <!-- Execute Bar -->
+      <div class="flex justify-end">
+        <button onclick="startBatchClassification()" id="startClassifyBtn" class="inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-bold text-white bg-brand-600 rounded-xl hover:bg-brand-700 disabled:bg-slate-300 disabled:cursor-not-allowed transition-colors shadow-sm" disabled>
+          <i data-lucide="play" class="w-4 h-4 fill-current"></i>
+          <span>Jev AI 일괄 분류 실행</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: 결과 및 검수 대시보드 ==================== -->
+    <section id="tab3" class="hidden fade-in space-y-6">
+      <!-- Empty State -->
+      <div id="emptyResultsState" class="bg-white border border-slate-200 rounded-2xl p-12 text-center shadow-sm">
+        <div class="mx-auto w-14 h-14 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mb-4">
+          <i data-lucide="clipboard-list" class="w-7 h-7"></i>
+        </div>
+        <h3 class="text-base font-bold text-slate-900">아직 분류된 설문 결과가 없습니다</h3>
+        <p class="text-sm text-slate-500 mt-1 mb-5">업로드 탭에서 다중 페이지 설문 세트를 올리고 일괄 분류를 실행해 보세요.</p>
+        <button onclick="switchTab(2)" class="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-brand-600 rounded-lg hover:bg-brand-700 transition-colors">
+          업로드 & 그룹핑으로 이동
+        </button>
+      </div>
+
+      <!-- Dashboard Content -->
+      <div id="dashboardContent" class="hidden space-y-5">
+        <!-- KPI Cards -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold text-slate-500">전체 응답자 수</span>
+              <i data-lucide="users" class="w-4 h-4 text-slate-400"></i>
+            </div>
+            <p id="kpiTotal" class="text-2xl font-bold text-slate-900 mt-2">0<span class="text-sm font-medium text-slate-400 ml-1">명</span></p>
+          </div>
+          <div class="bg-white border border-emerald-200 rounded-xl p-4 shadow-sm">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold text-emerald-700">자동 완료</span>
+              <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-500"></i>
+            </div>
+            <p id="kpiCompleted" class="text-2xl font-bold text-emerald-700 mt-2">0<span class="text-sm font-medium text-emerald-500 ml-1">명</span></p>
+          </div>
+          <div class="bg-white border border-amber-200 rounded-xl p-4 shadow-sm">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold text-amber-700">검수 필요</span>
+              <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-500"></i>
+            </div>
+            <p id="kpiReview" class="text-2xl font-bold text-amber-700 mt-2">0<span class="text-sm font-medium text-amber-500 ml-1">명</span></p>
+          </div>
+          <div class="bg-white border border-rose-200 rounded-xl p-4 shadow-sm">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold text-rose-700">페이지 누락</span>
+              <i data-lucide="file-warning" class="w-4 h-4 text-rose-500"></i>
+            </div>
+            <p id="kpiMissing" class="text-2xl font-bold text-rose-700 mt-2">0<span class="text-sm font-medium text-rose-500 ml-1">명</span></p>
+          </div>
+        </div>
+
+        <!-- Toolbar -->
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <div id="statusFilterDropdown" class="w-52"></div>
+            <div class="hidden sm:flex items-center gap-1 bg-slate-200/70 p-1 rounded-xl">
+              <button onclick="setFilter('all')" id="filterAll" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap">전체</button>
+              <button onclick="setFilter('완료')" id="filterDone" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap">완료</button>
+              <button onclick="setFilter('검수 필요')" id="filterReview" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap">검수 필요</button>
+              <button onclick="setFilter('페이지 누락')" id="filterMissing" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap">페이지 누락</button>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2 shrink-0">
+            <button onclick="resetResults()" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 hover:text-rose-600 transition-colors">
+              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+              결과 초기화
+            </button>
+            <button onclick="downloadCSV()" class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 transition-colors shadow-sm">
+              <i data-lucide="download" class="w-3.5 h-3.5"></i>
+              CSV 다운로드 (엑셀용)
+            </button>
+          </div>
+        </div>
+
+        <!-- 1-Row-Per-Respondent Table -->
+        <div class="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead id="resultsTableHead" class="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600 whitespace-nowrap"></thead>
+              <tbody id="resultsTableBody" class="divide-y divide-slate-100 text-sm"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== SETTINGS MODAL ==================== -->
+  <div id="settingsModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
+    <div class="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden fade-in">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <i data-lucide="settings" class="w-4 h-4 text-brand-600"></i>
+          <h3 class="text-base font-bold text-slate-900">Jev API 및 판정 임계값 설정</h3>
+        </div>
+        <button onclick="closeSettingsModal()" class="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="p-5 space-y-5">
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1.5">TypeSafe AI (Jev) API 키</label>
+          <input type="password" id="apiKeyInput" placeholder="비워두면 데모(시뮬레이션) 모드로 동작합니다" class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 font-mono" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1.5">Jev 모델</label>
+          <div id="modelSelectDropdown" class="w-full"></div>
+        </div>
+
+        <div class="space-y-4 pt-2 border-t border-slate-100">
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label class="text-xs font-semibold text-slate-700">주관식 '확인 필요' 임계값 (Noul)</label>
+              <span id="subjThresholdVal" class="text-xs font-bold font-mono text-amber-700 bg-amber-50 px-2 py-0.5 rounded">0.30 (30%)</span>
+            </div>
+            <input type="range" id="subjThresholdRange" min="0.1" max="0.9" step="0.05" value="0.30" oninput="document.getElementById('subjThresholdVal').textContent = `${Number(this.value).toFixed(2)} (${Math.round(this.value * 100)}%)`" class="w-full" />
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label class="text-xs font-semibold text-slate-700">객관식 · 나이 자동 완료 신뢰도</label>
+              <span id="choiceThresholdVal" class="text-xs font-bold font-mono text-brand-700 bg-brand-50 px-2 py-0.5 rounded">0.85 (85%)</span>
+            </div>
+            <input type="range" id="choiceThresholdRange" min="0.5" max="0.99" step="0.01" value="0.85" oninput="document.getElementById('choiceThresholdVal').textContent = `${Number(this.value).toFixed(2)} (${Math.round(this.value * 100)}%)`" class="w-full" />
+          </div>
+        </div>
+      </div>
+
+      <div class="px-5 py-3.5 bg-slate-50 border-t border-slate-100 flex justify-end gap-2">
+        <button onclick="closeSettingsModal()" class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-200/70 rounded-lg">취소</button>
+        <button onclick="saveSettings()" class="px-4 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-lg shadow-sm">설정 저장</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== REVIEW SLIDE-OVER PANEL ==================== -->
+  <div id="reviewOverlay" class="hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex justify-end" onclick="if(event.target === this) closeReviewPanel()">
+    <div class="bg-white w-full max-w-2xl h-full shadow-2xl flex flex-col slide-in-right">
+      <!-- Header -->
+      <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/80">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h3 class="text-base font-bold text-slate-900 truncate" id="reviewRespondentId">응답자 검수</h3>
+            <span id="reviewStatusBadge" class="px-2 py-0.5 rounded-full text-[11px] font-semibold"></span>
+          </div>
+          <p class="text-xs text-slate-500 mt-0.5" id="reviewProgressText">1 / 4</p>
+        </div>
+        <button onclick="closeReviewPanel()" class="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 rounded-lg">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- Page Tabs inside Review Panel -->
+      <div class="px-6 py-2.5 border-b border-slate-200 bg-white flex items-center gap-1.5 overflow-x-auto" id="reviewPageTabs">
+        <!-- Rendered by JS -->
+      </div>
+
+      <!-- Body -->
+      <div class="flex-1 overflow-y-auto p-6 space-y-5">
+        <!-- Image Viewer -->
+        <div id="reviewImageContainer" class="bg-slate-100 rounded-xl border border-slate-200 p-3 flex flex-col items-center justify-center min-h-[220px]">
+          <img id="reviewImagePreview" src="" alt="원본 스캔 이미지" class="max-h-72 w-auto rounded-lg shadow-sm bg-white object-contain transition-transform duration-200" />
+          <div id="reviewMissingPageBox" class="hidden text-center py-8">
+            <i data-lucide="file-warning" class="w-10 h-10 text-rose-400 mx-auto mb-2"></i>
+            <p class="text-sm font-bold text-rose-700">이 페이지의 스캔본이 누락되었습니다</p>
+            <p class="text-xs text-slate-500 mt-1">원본 누락으로 인해 수동 확인이 필요합니다.</p>
+          </div>
+        </div>
+
+        <!-- Questions for the selected page -->
+        <div class="space-y-3">
+          <div class="flex items-center justify-between">
+            <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500" id="reviewPageQuestionsTitle">1페이지 판정 문항</h4>
+          </div>
+          <div id="reviewQuestionsContainer" class="space-y-3">
+            <!-- Rendered by JS -->
+          </div>
+        </div>
+
+        <!-- Memo -->
+        <div class="pt-3 border-t border-slate-200">
+          <label class="block text-xs font-semibold text-slate-700 mb-1.5">검수자 메모 (주관식 내용 요약 / 특이사항)</label>
+          <textarea id="reviewMemoInput" rows="2" placeholder="예: 3페이지 주관식에 '주차 공간 확대 요청' 기재됨" class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600"></textarea>
+        </div>
+      </div>
+
+      <!-- Footer -->
+      <div class="px-6 py-4 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
+        <button onclick="saveReview(false)" class="px-4 py-2.5 text-sm font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors">
+          저장 후 닫기
+        </button>
+        <button onclick="saveReview(true)" class="inline-flex items-center gap-1.5 px-5 py-2.5 text-sm font-semibold text-white bg-brand-600 rounded-lg hover:bg-brand-700 transition-colors shadow-sm">
+          <span>저장 후 다음 검수 건으로</span>
+          <i data-lucide="arrow-right" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== APPLICATION SCRIPT ==================== -->
+  <script>
+    const AGE_OPTIONS = Array.from({ length: 100 }, (_, i) => String(i + 1));
+
+    // ==================== REUSABLE CUSTOM DROPDOWN ENGINE ====================
+    let openDropdownInstance = null;
+
+    document.addEventListener('click', (e) => {
+      if (openDropdownInstance && !openDropdownInstance.root.contains(e.target)) {
+        openDropdownInstance.close();
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (!openDropdownInstance) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        openDropdownInstance.close();
+      }
+    });
+
+    function createCustomDropdown({
+      container,
+      value,
+      options,
+      onChange,
+      placeholder = '선택하세요',
+      searchable = false,
+      searchPlaceholder = '검색...',
+      buttonClass = '',
+      menuWidthClass = 'min-w-full',
+      compact = false,
+      dataAttrs = {},
+    }) {
+      if (!container) return null;
+      container.innerHTML = '';
+
+      const root = document.createElement('div');
+      root.className = 'relative w-full';
+      Object.entries(dataAttrs).forEach(([k, v]) => root.setAttribute(k, v));
+
+      let currentValue = value;
+      let isOpen = false;
+      let highlightedIdx = -1;
+      let searchTerm = '';
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.setAttribute('aria-haspopup', 'listbox');
+      btn.setAttribute('aria-expanded', 'false');
+      btn.className = `w-full flex items-center justify-between gap-2 bg-white border border-slate-200/90 hover:border-slate-300 hover:bg-slate-50/60 focus:outline-none focus:ring-4 focus:ring-brand-500/15 focus:border-brand-500 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all duration-150 text-left ${compact ? 'px-3 py-1.5 text-xs' : 'px-3.5 py-2.5 text-sm'} ${buttonClass}`;
+
+      const valueWrap = document.createElement('span');
+      valueWrap.className = 'flex items-center gap-2 min-w-0 truncate';
+
+      const chevron = document.createElement('i');
+      chevron.setAttribute('data-lucide', 'chevron-down');
+      chevron.className = 'w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200';
+
+      btn.appendChild(valueWrap);
+      btn.appendChild(chevron);
+
+      const menu = document.createElement('div');
+      menu.setAttribute('role', 'listbox');
+      menu.className = `hidden absolute z-[80] ${menuWidthClass} bg-white/95 border border-slate-200/80 rounded-2xl overflow-hidden cd-menu`;
+
+      const listWrap = document.createElement('div');
+      listWrap.className = 'max-h-60 overflow-y-auto p-1.5 space-y-0.5 cd-scroll';
+
+      let searchInput = null;
+      if (searchable) {
+        const searchBox = document.createElement('div');
+        searchBox.className = 'p-2 border-b border-slate-100 bg-slate-50/70';
+        searchInput = document.createElement('input');
+        searchInput.type = 'text';
+        searchInput.placeholder = searchPlaceholder;
+        searchInput.className = 'w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500';
+        searchInput.addEventListener('input', () => {
+          searchTerm = searchInput.value.trim().toLowerCase();
+          highlightedIdx = 0;
+          renderList();
+        });
+        searchInput.addEventListener('keydown', handleKeyNav);
+        searchBox.appendChild(searchInput);
+        menu.appendChild(searchBox);
+      }
+
+      menu.appendChild(listWrap);
+      root.appendChild(btn);
+      root.appendChild(menu);
+      container.appendChild(root);
+
+      function getFilteredOptions() {
+        if (!searchTerm) return options;
+        return options.filter(o =>
+          String(o.label).toLowerCase().includes(searchTerm) ||
+          String(o.value).toLowerCase().includes(searchTerm) ||
+          (o.desc && String(o.desc).toLowerCase().includes(searchTerm))
+        );
+      }
+
+      function renderTrigger() {
+        const selected = options.find(o => String(o.value) === String(currentValue));
+        valueWrap.innerHTML = '';
+        if (!selected) {
+          valueWrap.innerHTML = `<span class="text-slate-400 truncate">${escapeHtml(placeholder)}</span>`;
+        } else {
+          const dotHtml = selected.dot ? `<span class="w-2 h-2 rounded-full shrink-0 ${selected.dot}"></span>` : '';
+          const iconHtml = selected.icon ? `<i data-lucide="${selected.icon}" class="w-3.5 h-3.5 shrink-0 ${selected.iconClass || 'text-slate-500'}"></i>` : '';
+          const badgeHtml = selected.badge ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${selected.badgeClass || 'bg-slate-100 text-slate-600'}">${escapeHtml(selected.badge)}</span>` : '';
+          valueWrap.innerHTML = `${dotHtml}${iconHtml}<span class="font-semibold text-slate-800 truncate">${escapeHtml(selected.label)}</span>${badgeHtml}`;
+        }
+        lucide.createIcons({ nodes: [btn] });
+      }
+
+      function renderList() {
+        const filtered = getFilteredOptions();
+        listWrap.innerHTML = '';
+        if (!filtered.length) {
+          listWrap.innerHTML = `<div class="px-3 py-4 text-center text-xs text-slate-400">검색 결과가 없습니다.</div>`;
+          return;
+        }
+        filtered.forEach((opt, i) => {
+          const isSelected = String(opt.value) === String(currentValue);
+          const isHighlighted = i === highlightedIdx;
+          const item = document.createElement('button');
+          item.type = 'button';
+          item.setAttribute('role', 'option');
+          item.setAttribute('aria-selected', String(isSelected));
+          item.className = `group w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-left transition-all duration-150 ${
+            isSelected
+              ? 'bg-brand-50/90 text-brand-700 ring-1 ring-inset ring-brand-500/15'
+              : (isHighlighted ? 'bg-slate-100/90 text-slate-900' : 'text-slate-700 hover:bg-slate-50')
+          }`;
+
+          const leftHtml = `
+            <div class="flex items-start gap-2 min-w-0">
+              ${opt.dot ? `<span class="w-2 h-2 rounded-full mt-1.5 shrink-0 ${opt.dot}"></span>` : ''}
+              ${opt.icon ? `<i data-lucide="${opt.icon}" class="w-4 h-4 mt-0.5 shrink-0 ${isSelected ? 'text-brand-600' : (opt.iconClass || 'text-slate-500')}"></i>` : ''}
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-xs sm:text-[13px] ${isSelected ? 'font-bold text-brand-700' : 'font-medium text-slate-800'} truncate">${escapeHtml(opt.label)}</span>
+                  ${opt.badge ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${opt.badgeClass || 'bg-slate-100 text-slate-600'}">${escapeHtml(opt.badge)}</span>` : ''}
+                </div>
+                ${opt.desc ? `<p class="text-[11px] text-slate-500 leading-snug mt-0.5">${escapeHtml(opt.desc)}</p>` : ''}
+              </div>
+            </div>
+          `;
+          const checkHtml = isSelected
+            ? `<span class="w-5 h-5 rounded-full bg-brand-600 text-white flex items-center justify-center shrink-0 shadow-sm"><i data-lucide="check" class="w-3 h-3 stroke-[3]"></i></span>`
+            : `<span class="w-5 h-5 shrink-0"></span>`;
+          item.innerHTML = leftHtml + checkHtml;
+
+          item.addEventListener('click', (e) => {
+            e.stopPropagation();
+            selectValue(opt.value);
+          });
+          item.addEventListener('mouseenter', () => {
+            highlightedIdx = i;
+          });
+          listWrap.appendChild(item);
+        });
+        lucide.createIcons({ nodes: [listWrap] });
+      }
+
+      function positionMenu() {
+        const rect = btn.getBoundingClientRect();
+        const spaceBelow = window.innerHeight - rect.bottom;
+        const estimatedHeight = searchable ? 290 : 250;
+        const openUp = spaceBelow < estimatedHeight && rect.top > spaceBelow;
+        menu.classList.toggle('cd-up', openUp);
+        if (openUp) {
+          menu.style.top = 'auto';
+          menu.style.bottom = 'calc(100% + 6px)';
+        } else {
+          menu.style.top = 'calc(100% + 6px)';
+          menu.style.bottom = 'auto';
+        }
+      }
+
+      function open() {
+        if (openDropdownInstance && openDropdownInstance !== api) {
+          openDropdownInstance.close();
+        }
+        isOpen = true;
+        openDropdownInstance = api;
+        searchTerm = '';
+        if (searchInput) searchInput.value = '';
+        const filtered = getFilteredOptions();
+        highlightedIdx = Math.max(0, filtered.findIndex(o => String(o.value) === String(currentValue)));
+        renderList();
+        positionMenu();
+        menu.classList.remove('hidden');
+        btn.setAttribute('aria-expanded', 'true');
+        btn.classList.add('ring-4', 'ring-brand-500/15', 'border-brand-500');
+        chevron.classList.add('rotate-180', 'text-brand-600');
+        if (searchInput) {
+          setTimeout(() => searchInput.focus(), 20);
+        }
+      }
+
+      function close() {
+        if (!isOpen) return;
+        isOpen = false;
+        if (openDropdownInstance === api) openDropdownInstance = null;
+        menu.classList.add('hidden');
+        btn.setAttribute('aria-expanded', 'false');
+        btn.classList.remove('ring-4', 'ring-brand-500/15', 'border-brand-500');
+        chevron.classList.remove('rotate-180', 'text-brand-600');
+      }
+
+      function selectValue(newVal) {
+        currentValue = newVal;
+        renderTrigger();
+        close();
+        if (typeof onChange === 'function') onChange(newVal);
+      }
+
+      function handleKeyNav(e) {
+        const filtered = getFilteredOptions();
+        if (!isOpen) {
+          if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) {
+            e.preventDefault();
+            open();
+          }
+          return;
+        }
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          highlightedIdx = (highlightedIdx + 1) % Math.max(1, filtered.length);
+          renderList();
+          const el = listWrap.children[highlightedIdx];
+          if (el) el.scrollIntoView({ block: 'nearest' });
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          highlightedIdx = (highlightedIdx - 1 + Math.max(1, filtered.length)) % Math.max(1, filtered.length);
+          renderList();
+          const el = listWrap.children[highlightedIdx];
+          if (el) el.scrollIntoView({ block: 'nearest' });
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          if (filtered[highlightedIdx]) selectValue(filtered[highlightedIdx].value);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          close();
+          btn.focus();
+        }
+      }
+
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        isOpen ? close() : open();
+      });
+      btn.addEventListener('keydown', handleKeyNav);
+
+      const api = {
+        root,
+        open,
+        close,
+        getValue: () => currentValue,
+        setValue: (v) => { currentValue = v; renderTrigger(); },
+      };
+
+      renderTrigger();
+      return api;
+    }
+
+    const DEFAULT_QUESTIONS = [
+      { id: 'q_age', title: '나이(만)', page: 1, type: 'age', options: [], detectAnomaly: true },
+      { id: 'q1', title: '연령대', page: 1, type: 'choice', options: ['10대', '20대', '30대', '40대 이상'], detectAnomaly: true },
+      { id: 'q2', title: '전반적 만족도', page: 2, type: 'choice', options: ['매우 만족', '만족', '보통', '불만족', '매우 불만족'], detectAnomaly: true },
+      { id: 'q3', title: '방문 경로', page: 2, type: 'choice', options: ['지인 추천', '온라인 검색', 'SNS', '오프라인 방문'], detectAnomaly: true },
+      { id: 'q_subj', title: '주관식 건의사항 작성 여부', page: 3, type: 'noul', options: [], prompt: '주관식 건의사항 칸에 사람이 적은 손글씨나 답변이 조금이라도 있습니까?' },
+    ];
+
+    const state = {
+      currentTab: 1,
+      totalPages: 3,
+      groupingMode: 'filename', // 'filename' | 'fixed'
+      settings: {
+        apiKey: '',
+        model: 'jev-1.14',
+        subjThreshold: 0.30,
+        choiceThreshold: 0.85,
+      },
+      questions: JSON.parse(JSON.stringify(DEFAULT_QUESTIONS)),
+      files: [],    // { id, name, size, dataUrl, rotation: 0|90|180|270, respondentId?, pageNum?, isSample, sampleMeta? }
+      groups: [],   // { respondentId, pages: [{ pageNum, file }], missingPages: [] }
+      results: [],  // { respondentId, pageCount, expectedPages, missingPages, pagesMap: { [pageNum]: file }, answers: { [qid]: { value, confidence } }, status, memo }
+      filter: 'all',
+      reviewIndex: -1,
+      reviewPage: 1,
+    };
+
+    // ---- Toast ----
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toastContainer');
+      const colors = {
+        info: 'bg-slate-900 text-white',
+        success: 'bg-emerald-600 text-white',
+        warning: 'bg-amber-600 text-white',
+        error: 'bg-rose-600 text-white',
+      };
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto px-4 py-2.5 rounded-xl shadow-lg text-xs font-semibold flex items-center gap-2 fade-in ${colors[type] || colors.info}`;
+      el.textContent = message;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transition = 'opacity 0.25s';
+        setTimeout(() => el.remove(), 250);
+      }, 2400);
+    }
+
+    // ---- Tab Switching ----
+    function switchTab(tabNum) {
+      state.currentTab = tabNum;
+      [1, 2, 3].forEach(n => {
+        document.getElementById(`tab${n}`).classList.toggle('hidden', n !== tabNum);
+        const btn = document.getElementById(`tabBtn${n}`);
+        const num = btn.querySelector('.step-num');
+        if (n === tabNum) {
+          btn.className = 'tab-btn flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all whitespace-nowrap bg-white text-brand-700 shadow-sm border border-slate-200/80';
+          num.className = 'step-num w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold bg-brand-600 text-white';
+        } else {
+          btn.className = 'tab-btn flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-medium transition-all whitespace-nowrap text-slate-600 hover:bg-slate-200/60 border border-transparent';
+          num.className = 'step-num w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold bg-slate-200 text-slate-600';
+        }
+      });
+      if (tabNum === 1) updatePayloadPreview();
+      if (tabNum === 2) { updateGroupingModeUI(); regroupFiles(); }
+      if (tabNum === 3) renderDashboard();
+      lucide.createIcons();
+    }
+
+    // ---- TAB 1: Total Pages & Questions ----
+    let totalPagesDD = null;
+    let groupingModeDD = null;
+    let statusFilterDD = null;
+    let modelSelectDD = null;
+    let reviewDropdownInstances = {};
+
+    function renderTotalPagesDropdown() {
+      totalPagesDD = createCustomDropdown({
+        container: document.getElementById('totalPagesDropdown'),
+        value: String(state.totalPages),
+        searchable: true,
+        searchPlaceholder: '페이지 검색 (1~20)...',
+        options: Array.from({ length: 20 }, (_, i) => i + 1).map(n => ({
+          value: String(n),
+          label: `${n}페이지`,
+          icon: 'file-text',
+          iconClass: 'text-brand-600',
+        })),
+        onChange: (val) => setTotalPages(Number(val)),
+      });
+    }
+
+    function setTotalPages(n) {
+      const clamped = Math.max(1, Math.min(20, n));
+      state.totalPages = clamped;
+      if (totalPagesDD) totalPagesDD.setValue(String(clamped));
+      state.questions.forEach(q => {
+        if (q.page > clamped) q.page = clamped;
+      });
+      renderQuestions();
+      renderGroupingModeDropdown();
+      regroupFiles();
+    }
+
+    function renderQuestions() {
+      const container = document.getElementById('questionsList');
+      document.getElementById('questionCountLabel').textContent = `총 ${state.questions.length}개 문항`;
+
+      const pageOptions = Array.from({ length: state.totalPages }, (_, i) => i + 1);
+
+      container.innerHTML = state.questions.map((q, idx) => {
+        let configHtml = '';
+        if (q.type === 'choice') {
+          configHtml = `
+            <div class="md:col-span-12">
+              <label class="block text-[11px] font-semibold text-slate-500 mb-1">선택 보기 (쉼표로 구분)</label>
+              <input type="text" value="${escapeHtml(q.options.join(', '))}" onchange="updateQuestionField(${idx}, 'options', this.value)" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600" />
+              <label class="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none mt-2">
+                <input type="checkbox" ${q.detectAnomaly ? 'checked' : ''} onchange="updateQuestionField(${idx}, 'detectAnomaly', this.checked)" class="rounded border-slate-300 text-brand-600" />
+                <span>미체크 / 중복체크 자동 탐지 옵션 포함</span>
+              </label>
+            </div>
+          `;
+        } else if (q.type === 'age') {
+          configHtml = `
+            <div class="md:col-span-12 flex flex-wrap items-center gap-2 text-xs text-violet-800 bg-violet-50/70 border border-violet-200/80 rounded-xl px-3 py-2">
+              <i data-lucide="hash" class="w-3.5 h-3.5 text-violet-600 shrink-0"></i>
+              <span><strong>Choice 1~100</strong> 보기(100개) + <code>미작성</code>, <code>판독불가</code> 자동 포함 · 신뢰도 <strong>${Math.round(state.settings.choiceThreshold * 100)}%</strong> 미만 시 검수 필요</span>
+            </div>
+          `;
+        } else {
+          configHtml = `
+            <div class="md:col-span-12">
+              <label class="block text-[11px] font-semibold text-slate-500 mb-1">주관식 손글씨 탐지 질문 (Prompt)</label>
+              <input type="text" value="${escapeHtml(q.prompt || '주관식 칸에 손글씨가 작성되어 있습니까?')}" oninput="updateQuestionField(${idx}, 'prompt', this.value)" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600" />
+              <p class="text-[11px] text-amber-700 mt-1.5">확률 <strong>${Math.round(state.settings.subjThreshold * 100)}%</strong> 이상일 때 <span class="px-1.5 py-0.5 bg-amber-100 rounded font-semibold">확인 필요</span>, 미만이면 <span class="px-1.5 py-0.5 bg-slate-100 text-slate-700 rounded font-semibold">없음</span>으로 표기합니다.</p>
+            </div>
+          `;
+        }
+
+        return `
+          <div class="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 shadow-sm hover:border-slate-300 transition-colors">
+            <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+              <div class="md:col-span-2">
+                <label class="block text-[11px] font-semibold text-slate-500 mb-1">문항 ID</label>
+                <input type="text" value="${escapeHtml(q.id)}" onchange="updateQuestionField(${idx}, 'id', this.value)" class="w-full px-3 py-2 text-xs font-mono font-semibold border border-slate-300 rounded-xl bg-slate-50 focus:bg-white focus:outline-none focus:border-brand-600" />
+              </div>
+              <div class="md:col-span-4">
+                <label class="block text-[11px] font-semibold text-slate-500 mb-1">문항명</label>
+                <input type="text" value="${escapeHtml(q.title)}" oninput="updateQuestionField(${idx}, 'title', this.value)" class="w-full px-3 py-2 text-sm font-medium border border-slate-300 rounded-xl focus:outline-none focus:border-brand-600" />
+              </div>
+              <div class="md:col-span-2">
+                <label class="block text-[11px] font-semibold text-slate-500 mb-1">대상 페이지</label>
+                <div id="qPageDD_${idx}"></div>
+              </div>
+              <div class="md:col-span-3">
+                <label class="block text-[11px] font-semibold text-slate-500 mb-1">질문 타입</label>
+                <div id="qTypeDD_${idx}"></div>
+              </div>
+              <div class="md:col-span-1 flex justify-end">
+                <button onclick="removeQuestion(${idx})" class="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors" title="문항 삭제">
+                  <i data-lucide="trash-2" class="w-4 h-4"></i>
+                </button>
+              </div>
+              ${configHtml}
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      // Mount Custom Dropdowns for each question
+      const typeOpts = [
+        {
+          value: 'choice',
+          label: 'Choice (객관식)',
+          badge: '객관식',
+          badgeClass: 'bg-brand-50 text-brand-700',
+          icon: 'check-square',
+          iconClass: 'text-brand-600',
+          desc: '체크박스·객관식 보기 선택',
+        },
+        {
+          value: 'age',
+          label: 'Age (1~100)',
+          badge: '숫자',
+          badgeClass: 'bg-violet-50 text-violet-700',
+          icon: 'hash',
+          iconClass: 'text-violet-600',
+          desc: '손글씨 나이 1~100 추출',
+        },
+        {
+          value: 'noul',
+          label: 'Noul (주관식 유무)',
+          badge: '확률',
+          badgeClass: 'bg-amber-50 text-amber-700',
+          icon: 'pen-line',
+          iconClass: 'text-amber-600',
+          desc: '손글씨 작성 여부만 판별',
+        },
+      ];
+
+      state.questions.forEach((q, idx) => {
+        createCustomDropdown({
+          container: document.getElementById(`qPageDD_${idx}`),
+          value: String(q.page),
+          searchable: state.totalPages > 5,
+          searchPlaceholder: '페이지 검색...',
+          options: pageOptions.map(p => ({
+            value: String(p),
+            label: `${p}페이지`,
+            badge: `${p}p`,
+            badgeClass: 'bg-slate-100 text-slate-600',
+          })),
+          onChange: (val) => updateQuestionField(idx, 'page', Number(val)),
+        });
+
+        createCustomDropdown({
+          container: document.getElementById(`qTypeDD_${idx}`),
+          value: q.type,
+          options: typeOpts,
+          menuWidthClass: 'min-w-[240px] right-0',
+          onChange: (val) => updateQuestionType(idx, val),
+        });
+      });
+
+      lucide.createIcons();
+      updatePayloadPreview();
+    }
+
+    function updateQuestionField(idx, field, value) {
+      if (field === 'options') {
+        const opts = value.split(',').map(s => s.trim()).filter(Boolean);
+        state.questions[idx].options = opts.length ? opts : ['보기1', '보기2'];
+      } else if (field === 'id') {
+        state.questions[idx].id = value.trim() || `q${idx + 1}`;
+      } else {
+        state.questions[idx][field] = value;
+      }
+      updatePayloadPreview();
+    }
+
+    function updateQuestionType(idx, newType) {
+      const q = state.questions[idx];
+      q.type = newType;
+      if (newType === 'choice' && (!q.options || !q.options.length)) {
+        q.options = ['예', '아니오'];
+        q.detectAnomaly = true;
+      }
+      if (newType === 'noul' && !q.prompt) {
+        q.prompt = '주관식 답변 칸에 손글씨가 작성되어 있습니까?';
+      }
+      renderQuestions();
+    }
+
+    function addQuestion() {
+      const nextIdx = state.questions.length + 1;
+      state.questions.push({
+        id: `q${nextIdx}`,
+        title: `새 문항 ${nextIdx}`,
+        page: state.totalPages,
+        type: 'choice',
+        options: ['예', '아니오'],
+        detectAnomaly: true,
+      });
+      renderQuestions();
+      showToast('새 문항이 추가되었습니다.', 'success');
+    }
+
+    function removeQuestion(idx) {
+      if (state.questions.length <= 1) {
+        showToast('최소 1개 이상의 문항이 필요합니다.', 'warning');
+        return;
+      }
+      state.questions.splice(idx, 1);
+      renderQuestions();
+    }
+
+    function resetDefaultQuestions() {
+      state.totalPages = 3;
+      if (totalPagesDD) totalPagesDD.setValue('3');
+      state.questions = JSON.parse(JSON.stringify(DEFAULT_QUESTIONS));
+      renderQuestions();
+      renderGroupingModeDropdown();
+      showToast('기본 예시 5문항으로 초기화되었습니다.');
+    }
+
+    function buildPageBasedPayload() {
+      const requests = [];
+      for (let p = 1; p <= state.totalPages; p++) {
+        const qs = state.questions.filter(q => q.page === p);
+        if (!qs.length) continue;
+        const questionsObj = {};
+        qs.forEach(q => {
+          if (q.type === 'choice') {
+            const opts = [...q.options];
+            if (q.detectAnomaly) {
+              if (!opts.includes('미체크')) opts.push('미체크');
+              if (!opts.includes('중복체크')) opts.push('중복체크');
+            }
+            questionsObj[q.id] = {
+              type: 'choice',
+              prompt: `[${p}p] ${q.title} 문항에서 체크된 보기를 고르세요.`,
+              options: opts,
+            };
+          } else if (q.type === 'age') {
+            questionsObj[q.id] = {
+              type: 'choice',
+              prompt: `[${p}p] ${q.title} 칸에 적힌 손글씨 숫자는 몇 살입니까?`,
+              options: ['1', '2', '3', '... (1~100 전체)', '100', '미작성', '판독불가'],
+            };
+          } else {
+            questionsObj[q.id] = {
+              type: 'noul',
+              prompt: `[${p}p] ${q.prompt || '주관식 칸에 손글씨가 있습니까?'}`,
+            };
+          }
+        });
+        requests.push({
+          page: p,
+          model: state.settings.model,
+          state: { image: `<BASE64_PAGE_${p}>` },
+          questions: questionsObj,
+        });
+      }
+      return { page_requests: requests };
+    }
+
+    function updatePayloadPreview() {
+      const el = document.getElementById('payloadJsonContent');
+      if (el) el.textContent = JSON.stringify(buildPageBasedPayload(), null, 2);
+    }
+
+    function copyPayloadJson() {
+      const text = document.getElementById('payloadJsonContent').textContent;
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      showToast('페이지별 Jev API JSON이 복사되었습니다.', 'success');
+    }
+
+    // ---- TAB 2: Upload & Grouping ----
+    function renderGroupingModeDropdown() {
+      groupingModeDD = createCustomDropdown({
+        container: document.getElementById('groupingModeDropdown'),
+        value: state.groupingMode,
+        options: [
+          {
+            value: 'filename',
+            label: '파일명 규칙 자동 묶음',
+            icon: 'file-code-2',
+            iconClass: 'text-brand-600',
+            desc: '예: 001_p1.jpg, 응답자01-2.png',
+          },
+          {
+            value: 'fixed',
+            label: `고정 페이지 수 분할 (${state.totalPages}장씩)`,
+            icon: 'layers',
+            iconClass: 'text-emerald-600',
+            desc: `업로드 순서대로 ${state.totalPages}장씩 자동 묶기`,
+          },
+        ],
+        onChange: (val) => setGroupingMode(val),
+      });
+    }
+
+    function setGroupingMode(mode) {
+      state.groupingMode = mode;
+      if (groupingModeDD) groupingModeDD.setValue(mode);
+      regroupFiles();
+    }
+
+    function updateGroupingModeUI() {
+      if (!groupingModeDD) renderGroupingModeDropdown();
+      else groupingModeDD.setValue(state.groupingMode);
+    }
+
+    const dropzone = document.getElementById('dropzone');
+    const fileInput = document.getElementById('fileInput');
+    dropzone.addEventListener('click', () => fileInput.click());
+    dropzone.addEventListener('dragover', e => {
+      e.preventDefault();
+      dropzone.classList.add('border-brand-500', 'bg-brand-50/40');
+    });
+    dropzone.addEventListener('dragleave', () => {
+      dropzone.classList.remove('border-brand-500', 'bg-brand-50/40');
+    });
+    dropzone.addEventListener('drop', e => {
+      e.preventDefault();
+      dropzone.classList.remove('border-brand-500', 'bg-brand-50/40');
+      handleIncomingFiles(Array.from(e.dataTransfer.files));
+    });
+
+    function handleFileSelect(e) {
+      handleIncomingFiles(Array.from(e.target.files));
+      e.target.value = '';
+    }
+
+    function handleIncomingFiles(fileList) {
+      const valid = fileList.filter(f => ['image/png', 'image/jpeg', 'image/jpg'].includes(f.type));
+      if (!valid.length) {
+        showToast('PNG 또는 JPG 이미지 파일만 업로드할 수 있습니다.', 'warning');
+        return;
+      }
+      let loaded = 0;
+      valid.forEach(file => {
+        const reader = new FileReader();
+        reader.onload = ev => {
+          state.files.push({
+            id: 'f_' + Math.random().toString(36).slice(2, 9),
+            name: file.name,
+            size: formatBytes(file.size),
+            dataUrl: ev.target.result,
+            rotation: 0,
+            isSample: false,
+          });
+          loaded++;
+          if (loaded === valid.length) {
+            regroupFiles();
+            showToast(`${valid.length}장의 이미지가 그룹핑되었습니다.`, 'success');
+          }
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function parseFilename(name) {
+      const base = name.replace(/\.[^.]+$/, '');
+      const m = base.match(/^(.+?)[_\-\s]+[pP]?(\d+)$/);
+      if (m) {
+        return { respondentId: m[1], pageNum: Number(m[2]) };
+      }
+      return { respondentId: base, pageNum: 1 };
+    }
+
+    function regroupFiles() {
+      const groupsMap = new Map();
+
+      if (state.groupingMode === 'filename') {
+        state.files.forEach(f => {
+          const parsed = f.isSample ? { respondentId: f.respondentId, pageNum: f.pageNum } : parseFilename(f.name);
+          const rid = parsed.respondentId;
+          if (!groupsMap.has(rid)) groupsMap.set(rid, []);
+          groupsMap.get(rid).push({ pageNum: parsed.pageNum, file: f });
+        });
+      } else {
+        const n = state.totalPages;
+        state.files.forEach((f, idx) => {
+          const groupIdx = Math.floor(idx / n) + 1;
+          const pageNum = (idx % n) + 1;
+          const rid = `R-${String(groupIdx).padStart(3, '0')}`;
+          if (!groupsMap.has(rid)) groupsMap.set(rid, []);
+          groupsMap.get(rid).push({ pageNum, file: f });
+        });
+      }
+
+      const groups = [];
+      groupsMap.forEach((pages, respondentId) => {
+        pages.sort((a, b) => a.pageNum - b.pageNum);
+        const presentNums = new Set(pages.map(p => p.pageNum));
+        const missingPages = [];
+        for (let p = 1; p <= state.totalPages; p++) {
+          if (!presentNums.has(p)) missingPages.push(p);
+        }
+        groups.push({ respondentId, pages, missingPages });
+      });
+
+      state.groups = groups;
+      renderGroups();
+    }
+
+    function renderGroups() {
+      const count = state.groups.length;
+      const totalFiles = state.files.length;
+
+      document.getElementById('groupsSummaryBadge').textContent = `${count}세트 · 총 ${totalFiles}장`;
+      const navBadge = document.getElementById('groupCountBadge');
+      navBadge.textContent = count;
+      navBadge.classList.toggle('hidden', count === 0);
+
+      document.getElementById('emptyGroupsState').classList.toggle('hidden', count > 0);
+      document.getElementById('clearFilesBtn').classList.toggle('hidden', totalFiles === 0);
+      document.getElementById('startClassifyBtn').disabled = count === 0;
+
+      const container = document.getElementById('groupsContainer');
+      container.innerHTML = state.groups.map(g => {
+        const isMissing = g.missingPages.length > 0;
+        const badgeHtml = isMissing
+          ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200"><i data-lucide="alert-circle" class="w-3 h-3"></i>${g.missingPages.map(p => p + 'p').join(', ')} 누락</span>`
+          : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200"><i data-lucide="check" class="w-3 h-3"></i>${g.pages.length}/${state.totalPages}장 일치</span>`;
+
+        const thumbsHtml = g.pages.map(p => `
+          <div class="w-28 sm:w-32 shrink-0 bg-slate-50 border border-slate-200 rounded-xl p-2 flex flex-col gap-1.5">
+            <div class="flex items-center justify-between">
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-white">${p.pageNum}p</span>
+              <button onclick="rotateFile('${p.file.id}')" class="p-1 rounded bg-white border border-slate-200 hover:bg-brand-50 hover:text-brand-600 text-slate-600 transition-colors" title="90도 회전">
+                <i data-lucide="rotate-cw" class="w-3 h-3"></i>
+              </button>
+            </div>
+            <div class="aspect-[3/4] rounded-lg bg-white border border-slate-100 overflow-hidden flex items-center justify-center">
+              <img src="${p.file.dataUrl}" alt="${escapeHtml(p.file.name)}" class="w-full h-full object-contain transition-transform duration-200" style="transform: rotate(${p.file.rotation || 0}deg);" />
+            </div>
+            <p class="text-[10px] font-medium text-slate-500 truncate" title="${escapeHtml(p.file.name)}">${escapeHtml(p.file.name)}</p>
+          </div>
+        `).join('');
+
+        return `
+          <div class="bg-white border ${isMissing ? 'border-rose-200' : 'border-slate-200'} rounded-xl p-4 shadow-sm">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div class="flex items-center gap-2">
+                <span class="text-sm font-bold font-mono text-slate-900">${escapeHtml(g.respondentId)}</span>
+                ${badgeHtml}
+              </div>
+              <span class="text-xs text-slate-400">총 ${g.pages.length}장 묶임</span>
+            </div>
+            <div class="flex items-start gap-3 overflow-x-auto pb-1">
+              ${thumbsHtml}
+            </div>
+          </div>
+        `;
+      }).join('');
+      lucide.createIcons();
+    }
+
+    function rotateFile(fileId) {
+      const f = state.files.find(item => item.id === fileId);
+      if (!f) return;
+      f.rotation = ((f.rotation || 0) + 90) % 360;
+      renderGroups();
+    }
+
+    function clearAllFiles() {
+      state.files = [];
+      state.groups = [];
+      renderGroups();
+    }
+
+    // ---- Sample 4 Multi-Page Sets Generator ----
+    function createSamplePageImage(respondentId, pageNum, info) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 360;
+      canvas.height = 460;
+      const ctx = canvas.getContext('2d');
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(0, 0, 360, 460);
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 2;
+      ctx.fillRect(14, 14, 332, 432);
+      ctx.strokeRect(14, 14, 332, 432);
+
+      // Header
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 15px sans-serif';
+      ctx.fillText(`설문지 스캔본 (${pageNum}/${state.totalPages}p)`, 30, 48);
+      ctx.fillStyle = '#64748b';
+      ctx.font = '11px monospace';
+      ctx.fillText(`ID: ${respondentId}`, 250, 48);
+
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.beginPath();
+      ctx.moveTo(30, 62);
+      ctx.lineTo(330, 62);
+      ctx.stroke();
+
+      if (pageNum === 1) {
+        ctx.fillStyle = '#0f172a';
+        ctx.font = 'bold 13px sans-serif';
+        ctx.fillText('1. 나이(만) - 손글씨 숫자 기재', 30, 100);
+        ctx.strokeStyle = '#64748b';
+        ctx.strokeRect(30, 114, 120, 42);
+        ctx.fillStyle = '#1d4ed8';
+        ctx.font = 'italic bold 24px serif';
+        ctx.fillText(String(info.age || '32'), 68, 144);
+
+        ctx.fillStyle = '#0f172a';
+        ctx.font = 'bold 13px sans-serif';
+        ctx.fillText('2. 연령대 선택', 30, 195);
+        ['10대', '20대', '30대', '40대 이상'].forEach((opt, i) => {
+          const y = 220 + i * 32;
+          ctx.strokeStyle = '#64748b';
+          ctx.strokeRect(34, y - 11, 14, 14);
+          if (info.q1 === opt) {
+            ctx.fillStyle = '#2563eb';
+            ctx.fillRect(37, y - 8, 8, 8);
+          }
+          ctx.fillStyle = '#334155';
+          ctx.font = '12px sans-serif';
+          ctx.fillText(opt, 58, y);
+        });
+      } else if (pageNum === 2) {
+        ctx.fillStyle = '#0f172a';
+        ctx.font = 'bold 13px sans-serif';
+        ctx.fillText('3. 전반적 만족도', 30, 100);
+        ['매우 만족', '만족', '보통', '불만족', '매우 불만족'].forEach((opt, i) => {
+          const y = 126 + i * 28;
+          ctx.strokeStyle = '#64748b';
+          ctx.strokeRect(34, y - 11, 14, 14);
+          if (info.q2 === opt) {
+            ctx.fillStyle = '#2563eb';
+            ctx.fillRect(37, y - 8, 8, 8);
+          }
+          ctx.fillStyle = '#334155';
+          ctx.font = '12px sans-serif';
+          ctx.fillText(opt, 58, y);
+        });
+
+        ctx.fillStyle = '#0f172a';
+        ctx.font = 'bold 13px sans-serif';
+        ctx.fillText('4. 방문 경로', 30, 290);
+        ['지인 추천', '온라인 검색', 'SNS', '오프라인 방문'].forEach((opt, i) => {
+          const y = 316 + i * 28;
+          ctx.strokeStyle = '#64748b';
+          ctx.strokeRect(34, y - 11, 14, 14);
+          if (info.q3 === opt) {
+            ctx.fillStyle = '#2563eb';
+            ctx.fillRect(37, y - 8, 8, 8);
+          }
+          ctx.fillStyle = '#334155';
+          ctx.font = '12px sans-serif';
+          ctx.fillText(opt, 58, y);
+        });
+      } else {
+        ctx.fillStyle = '#0f172a';
+        ctx.font = 'bold 13px sans-serif';
+        ctx.fillText('5. 주관식 건의사항', 30, 100);
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = '#94a3b8';
+        ctx.strokeRect(30, 118, 300, 140);
+        ctx.setLineDash([]);
+
+        if (info.hasSubj) {
+          ctx.strokeStyle = '#1e293b';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(46, 152);
+          ctx.quadraticCurveTo(95, 134, 145, 155);
+          ctx.quadraticCurveTo(205, 168, 280, 146);
+          ctx.moveTo(48, 188);
+          ctx.quadraticCurveTo(120, 174, 210, 192);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = '#cbd5e1';
+          ctx.font = '12px sans-serif';
+          ctx.fillText('(미작성 영역)', 140, 192);
+        }
+      }
+
+      return canvas.toDataURL('image/png');
+    }
+
+    function loadSampleSurveySets() {
+      const sampleSets = [
+        { id: '001', pages: [1, 2, 3], age: '28', q1: '20대', q2: '매우 만족', q3: 'SNS', hasSubj: false, lowAgeConf: false },
+        { id: '002', pages: [1, 2, 3], age: '35', q1: '30대', q2: '만족', q3: '지인 추천', hasSubj: false, lowAgeConf: false },
+        { id: '003', pages: [1, 2, 3], age: '43', q1: '40대 이상', q2: '보통', q3: '온라인 검색', hasSubj: true, lowAgeConf: true },
+        { id: '004', pages: [1, 2],    age: '21', q1: '20대', q2: '불만족', q3: '오프라인 방문', hasSubj: false, lowAgeConf: false }, // 3p 누락
+      ];
+
+      state.files = [];
+      sampleSets.forEach(set => {
+        set.pages.forEach(pNum => {
+          state.files.push({
+            id: `smp_${set.id}_${pNum}_${Date.now()}`,
+            name: `${set.id}_p${pNum}.png`,
+            size: '165 KB',
+            dataUrl: createSamplePageImage(set.id, pNum, set),
+            rotation: 0,
+            respondentId: set.id,
+            pageNum: pNum,
+            isSample: true,
+            sampleMeta: set,
+          });
+        });
+      });
+
+      state.groupingMode = 'filename';
+      updateGroupingModeUI();
+      regroupFiles();
+      showToast('샘플 다중 페이지 설문 4세트(정상 2, 검수필요 1, 누락 1)를 불러왔습니다.', 'success');
+    }
+
+    // ---- Batch Classification ----
+    async function startBatchClassification() {
+      if (!state.groups.length) return;
+      const btn = document.getElementById('startClassifyBtn');
+      const panel = document.getElementById('processingPanel');
+      const bar = document.getElementById('processingBar');
+      const statusText = document.getElementById('processingStatusText');
+      const pctText = document.getElementById('processingPercentText');
+
+      btn.disabled = true;
+      panel.classList.remove('hidden');
+      state.results = [];
+
+      const total = state.groups.length;
+      for (let i = 0; i < total; i++) {
+        const g = state.groups[i];
+        const pct = Math.round(((i + 1) / total) * 100);
+        statusText.textContent = `(${i + 1}/${total}) 응답자 ${g.respondentId} (${g.pages.length}장) 분류 중...`;
+        bar.style.width = `${pct}%`;
+        pctText.textContent = `${pct}%`;
+        await new Promise(r => setTimeout(r, 320));
+
+        const pagesMap = {};
+        let sampleMeta = null;
+        g.pages.forEach(p => {
+          pagesMap[p.pageNum] = p.file;
+          if (p.file.isSample && p.file.sampleMeta) sampleMeta = p.file.sampleMeta;
+        });
+
+        const answers = {};
+        let hasReviewIssue = false;
+
+        state.questions.forEach(q => {
+          if (!pagesMap[q.page]) {
+            answers[q.id] = { value: '페이지 누락', confidence: 0, page: q.page };
+            return;
+          }
+
+          if (q.type === 'age') {
+            const val = sampleMeta ? sampleMeta.age : String(20 + Math.floor(Math.random() * 40));
+            const conf = sampleMeta && sampleMeta.lowAgeConf
+              ? +(0.64 + Math.random() * 0.14).toFixed(2)
+              : +(0.88 + Math.random() * 0.11).toFixed(2);
+            answers[q.id] = { value: val, confidence: conf, page: q.page };
+            if (conf < state.settings.choiceThreshold) hasReviewIssue = true;
+          } else if (q.type === 'choice') {
+            const val = sampleMeta && sampleMeta[q.id]
+              ? sampleMeta[q.id]
+              : q.options[Math.floor(Math.random() * q.options.length)];
+            const conf = +(0.86 + Math.random() * 0.13).toFixed(2);
+            answers[q.id] = { value: val, confidence: conf, page: q.page };
+            if (conf < state.settings.choiceThreshold || val === '미체크' || val === '중복체크') {
+              hasReviewIssue = true;
+            }
+          } else {
+            const prob = sampleMeta
+              ? (sampleMeta.hasSubj ? +(0.68 + Math.random() * 0.25).toFixed(2) : +(0.04 + Math.random() * 0.14).toFixed(2))
+              : (Math.random() < 0.3 ? +(0.38 + Math.random() * 0.5).toFixed(2) : +(0.03 + Math.random() * 0.18).toFixed(2));
+            const val = prob >= state.settings.subjThreshold ? '확인 필요' : '없음';
+            answers[q.id] = { value: val, confidence: prob, page: q.page };
+            if (val === '확인 필요') hasReviewIssue = true;
+          }
+        });
+
+        let finalStatus = '완료';
+        if (g.missingPages.length > 0) finalStatus = '페이지 누락';
+        else if (hasReviewIssue) finalStatus = '검수 필요';
+
+        state.results.push({
+          respondentId: g.respondentId,
+          pageCount: g.pages.length,
+          expectedPages: state.totalPages,
+          missingPages: [...g.missingPages],
+          pagesMap,
+          answers,
+          status: finalStatus,
+          memo: '',
+        });
+      }
+
+      statusText.textContent = '일괄 분류 완료! 대시보드로 이동합니다.';
+      showToast(`${total}명의 설문 분류가 완료되었습니다.`, 'success');
+
+      setTimeout(() => {
+        panel.classList.add('hidden');
+        bar.style.width = '0%';
+        btn.disabled = false;
+        switchTab(3);
+      }, 420);
+    }
+
+    // ---- TAB 3: Results & Dashboard ----
+    function renderDashboard() {
+      const hasResults = state.results.length > 0;
+      document.getElementById('emptyResultsState').classList.toggle('hidden', hasResults);
+      document.getElementById('dashboardContent').classList.toggle('hidden', !hasResults);
+
+      const resBadge = document.getElementById('resultCountBadge');
+      resBadge.textContent = state.results.length;
+      resBadge.classList.toggle('hidden', !hasResults);
+      if (!hasResults) return;
+
+      const total = state.results.length;
+      const done = state.results.filter(r => r.status === '완료').length;
+      const review = state.results.filter(r => r.status === '검수 필요').length;
+      const missing = state.results.filter(r => r.status === '페이지 누락').length;
+
+      document.getElementById('kpiTotal').innerHTML = `${total}<span class="text-sm font-medium text-slate-400 ml-1">명</span>`;
+      document.getElementById('kpiCompleted').innerHTML = `${done}<span class="text-sm font-medium text-emerald-500 ml-1">명</span>`;
+      document.getElementById('kpiReview').innerHTML = `${review}<span class="text-sm font-medium text-amber-500 ml-1">명</span>`;
+      document.getElementById('kpiMissing').innerHTML = `${missing}<span class="text-sm font-medium text-rose-500 ml-1">명</span>`;
+
+      const fMap = { all: 'filterAll', '완료': 'filterDone', '검수 필요': 'filterReview', '페이지 누락': 'filterMissing' };
+      Object.entries(fMap).forEach(([k, id]) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.className = state.filter === k
+          ? 'filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap bg-white text-slate-900 shadow-sm'
+          : 'filter-btn px-3 py-1.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap text-slate-600 hover:text-slate-900';
+      });
+
+      statusFilterDD = createCustomDropdown({
+        container: document.getElementById('statusFilterDropdown'),
+        value: state.filter,
+        compact: false,
+        options: [
+          { value: 'all', label: `전체 (${total})`, dot: 'bg-slate-400' },
+          { value: '완료', label: `완료 (${done})`, dot: 'bg-emerald-500' },
+          { value: '검수 필요', label: `검수 필요 (${review})`, dot: 'bg-amber-500' },
+          { value: '페이지 누락', label: `페이지 누락 (${missing})`, dot: 'bg-rose-500' },
+        ],
+        onChange: (val) => setFilter(val),
+      });
+
+      const filtered = state.filter === 'all'
+        ? state.results
+        : state.results.filter(r => r.status === state.filter);
+
+      const head = document.getElementById('resultsTableHead');
+      const body = document.getElementById('resultsTableBody');
+
+      head.innerHTML = `
+        <tr>
+          <th class="px-4 py-3">응답자 ID</th>
+          <th class="px-4 py-3">스캔 장수</th>
+          <th class="px-4 py-3">상태</th>
+          ${state.questions.map(q => `<th class="px-4 py-3">${escapeHtml(q.title)}</th>`).join('')}
+          <th class="px-4 py-3 text-right">관리</th>
+        </tr>
+      `;
+
+      body.innerHTML = filtered.map(r => {
+        const realIdx = state.results.findIndex(item => item.respondentId === r.respondentId);
+        let statusBadge = '';
+        if (r.status === '완료') statusBadge = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">완료</span>`;
+        else if (r.status === '검수 필요') statusBadge = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">검수 필요</span>`;
+        else statusBadge = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200">페이지 누락</span>`;
+
+        const cells = state.questions.map(q => {
+          const ans = r.answers[q.id] || { value: '-', confidence: 0 };
+          if (ans.value === '페이지 누락') {
+            return `<td class="px-4 py-3 whitespace-nowrap"><span class="text-xs font-semibold text-rose-600">누락</span></td>`;
+          }
+          if (q.type === 'noul') {
+            const cls = ans.value === '확인 필요'
+              ? 'bg-amber-50 text-amber-800 border-amber-200 font-semibold'
+              : (ans.value === '확인 완료' ? 'bg-emerald-50 text-emerald-700 border-emerald-200 font-semibold' : 'bg-slate-100 text-slate-600 border-slate-200');
+            return `<td class="px-4 py-3 whitespace-nowrap"><span class="inline-flex px-2 py-0.5 rounded text-xs border ${cls}">${escapeHtml(ans.value)} (${Math.round(ans.confidence * 100)}%)</span></td>`;
+          }
+          const isLow = ans.confidence < state.settings.choiceThreshold;
+          return `
+            <td class="px-4 py-3 whitespace-nowrap">
+              <div class="flex flex-col">
+                <span class="text-xs font-semibold ${isLow ? 'text-amber-700' : 'text-slate-800'}">${escapeHtml(ans.value)}${q.type === 'age' && /^\d+$/.test(ans.value) ? '세' : ''}</span>
+                <span class="text-[11px] font-mono ${isLow ? 'text-amber-600 font-bold' : 'text-slate-400'}">${Math.round(ans.confidence * 100)}%</span>
+              </div>
+            </td>
+          `;
+        }).join('');
+
+        return `
+          <tr onclick="openReviewPanel(${realIdx})" class="hover:bg-slate-50 cursor-pointer transition-colors">
+            <td class="px-4 py-3 font-mono font-bold text-slate-900 whitespace-nowrap">${escapeHtml(r.respondentId)}</td>
+            <td class="px-4 py-3 text-xs font-semibold ${r.missingPages.length ? 'text-rose-600' : 'text-slate-600'} whitespace-nowrap">${r.pageCount}/${r.expectedPages}장</td>
+            <td class="px-4 py-3 whitespace-nowrap">${statusBadge}</td>
+            ${cells}
+            <td class="px-4 py-3 text-right whitespace-nowrap">
+              <button onclick="event.stopPropagation(); openReviewPanel(${realIdx})" class="px-3 py-1.5 text-xs font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-lg">검수</button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+      lucide.createIcons();
+    }
+
+    function setFilter(f) {
+      state.filter = f;
+      renderDashboard();
+    }
+
+    function resetResults() {
+      state.results = [];
+      state.filter = 'all';
+      renderDashboard();
+      showToast('결과가 초기화되었습니다.');
+    }
+
+    function downloadCSV() {
+      if (!state.results.length) return;
+      const nonSubj = state.questions.filter(q => q.type !== 'noul');
+      const subjQ = state.questions.find(q => q.type === 'noul');
+      const headers = ['respondent_id', 'page_count', 'status', ...nonSubj.map(q => q.id), 'subjective_check', 'memo'];
+      const rows = state.results.map(r => {
+        const vals = nonSubj.map(q => r.answers[q.id]?.value || '');
+        const subjVal = subjQ ? (r.answers[subjQ.id]?.value || '') : '';
+        return [r.respondentId, `${r.pageCount}/${r.expectedPages}`, r.status, ...vals, subjVal, r.memo || '']
+          .map(v => `"${String(v).replace(/"/g, '""')}"`).join(',');
+      });
+      const csv = '\uFEFF' + [headers.join(','), ...rows].join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `jev_multipage_results_${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast('엑셀 호환 CSV가 다운로드되었습니다.', 'success');
+    }
+
+    // ---- Review Slide-Over Panel ----
+    function openReviewPanel(idx) {
+      state.reviewIndex = idx;
+      state.reviewPage = 1;
+      const r = state.results[idx];
+      if (!r) return;
+
+      document.getElementById('reviewRespondentId').textContent = `응답자 ${r.respondentId}`;
+      document.getElementById('reviewProgressText').textContent = `${idx + 1} / ${state.results.length}`;
+      document.getElementById('reviewMemoInput').value = r.memo || '';
+
+      const statusBadge = document.getElementById('reviewStatusBadge');
+      if (r.status === '완료') {
+        statusBadge.className = 'px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200';
+      } else if (r.status === '검수 필요') {
+        statusBadge.className = 'px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200';
+      } else {
+        statusBadge.className = 'px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200';
+      }
+      statusBadge.textContent = r.status;
+
+      renderReviewPageContent();
+      document.getElementById('reviewOverlay').classList.remove('hidden');
+      lucide.createIcons();
+    }
+
+    function selectReviewPage(pNum) {
+      commitCurrentReviewInputs();
+      state.reviewPage = pNum;
+      renderReviewPageContent();
+    }
+
+    function renderReviewPageContent() {
+      const r = state.results[state.reviewIndex];
+      if (!r) return;
+
+      const tabsEl = document.getElementById('reviewPageTabs');
+      const pagesHtml = [];
+      for (let p = 1; p <= r.expectedPages; p++) {
+        const isMissing = r.missingPages.includes(p);
+        const isActive = state.reviewPage === p;
+        pagesHtml.push(`
+          <button onclick="selectReviewPage(${p})" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap ${isActive ? 'bg-brand-600 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">
+            <span>${p}p</span>
+            ${isMissing ? `<span class="w-1.5 h-1.5 rounded-full ${isActive ? 'bg-white' : 'bg-rose-500'}"></span>` : ''}
+          </button>
+        `);
+      }
+      tabsEl.innerHTML = pagesHtml.join('');
+
+      const file = r.pagesMap[state.reviewPage];
+      const img = document.getElementById('reviewImagePreview');
+      const missingBox = document.getElementById('reviewMissingPageBox');
+      if (file) {
+        img.classList.remove('hidden');
+        missingBox.classList.add('hidden');
+        img.src = file.dataUrl;
+        img.style.transform = `rotate(${file.rotation || 0}deg)`;
+      } else {
+        img.classList.add('hidden');
+        missingBox.classList.remove('hidden');
+      }
+
+      document.getElementById('reviewPageQuestionsTitle').textContent = `${state.reviewPage}페이지 판정 문항`;
+      const pageQs = state.questions.filter(q => q.page === state.reviewPage);
+      const qContainer = document.getElementById('reviewQuestionsContainer');
+
+      if (!pageQs.length) {
+        qContainer.innerHTML = `<p class="text-xs text-slate-400 bg-slate-50 p-4 rounded-xl border border-slate-200">이 페이지에 매핑된 문항이 없습니다.</p>`;
+        return;
+      }
+
+      qContainer.innerHTML = pageQs.map(q => {
+        const ans = r.answers[q.id] || { value: '', confidence: 0 };
+        return `
+          <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+            <div class="flex items-center justify-between mb-2">
+              <label class="text-xs font-bold text-slate-800">${escapeHtml(q.title)} <span class="text-slate-400 font-mono">(${q.id})</span></label>
+              <span class="text-[11px] font-mono ${ans.confidence < state.settings.choiceThreshold && q.type !== 'noul' ? 'text-amber-700 font-bold' : 'text-slate-500'}">${q.type === 'noul' ? '감지 확률' : '신뢰도'} ${Math.round(ans.confidence * 100)}%</span>
+            </div>
+            <div id="reviewQDD_${q.id}"></div>
+          </div>
+        `;
+      }).join('');
+
+      reviewDropdownInstances = {};
+      pageQs.forEach(q => {
+        const ans = r.answers[q.id] || { value: '', confidence: 0 };
+        let opts = [];
+        let isSearchable = false;
+
+        if (q.type === 'choice') {
+          opts = q.options.map(o => ({ value: o, label: o, dot: 'bg-brand-500' }));
+          if (q.detectAnomaly) {
+            if (!q.options.includes('미체크')) opts.push({ value: '미체크', label: '미체크', dot: 'bg-rose-500', badge: '누락', badgeClass: 'bg-rose-50 text-rose-700' });
+            if (!q.options.includes('중복체크')) opts.push({ value: '중복체크', label: '중복체크', dot: 'bg-amber-500', badge: '중복', badgeClass: 'bg-amber-50 text-amber-700' });
+          }
+        } else if (q.type === 'age') {
+          isSearchable = true;
+          opts = [
+            ...AGE_OPTIONS.map(num => ({ value: num, label: `${num}세`, dot: 'bg-violet-500' })),
+            { value: '미작성', label: '미작성', dot: 'bg-rose-500' },
+            { value: '판독불가', label: '판독불가', dot: 'bg-amber-500' },
+          ];
+        } else {
+          opts = [
+            { value: '없음', label: '없음', dot: 'bg-slate-400' },
+            { value: '확인 필요', label: '확인 필요', dot: 'bg-amber-500' },
+            { value: '확인 완료', label: '확인 완료', dot: 'bg-emerald-500' },
+          ];
+        }
+
+        reviewDropdownInstances[q.id] = createCustomDropdown({
+          container: document.getElementById(`reviewQDD_${q.id}`),
+          value: ans.value,
+          options: opts,
+          searchable: isSearchable,
+          searchPlaceholder: '나이 숫자 검색 (예: 28)...',
+          onChange: (val) => {
+            if (!r.answers[q.id]) r.answers[q.id] = { value: val, confidence: 1 };
+            else r.answers[q.id].value = val;
+          },
+        });
+      });
+
+      lucide.createIcons();
+    }
+
+    function commitCurrentReviewInputs() {
+      const r = state.results[state.reviewIndex];
+      if (!r) return;
+      Object.entries(reviewDropdownInstances).forEach(([qid, dd]) => {
+        const val = dd.getValue();
+        if (!r.answers[qid]) r.answers[qid] = { value: val, confidence: 1 };
+        else r.answers[qid].value = val;
+      });
+      r.memo = document.getElementById('reviewMemoInput').value;
+    }
+
+    function saveReview(moveNext) {
+      const r = state.results[state.reviewIndex];
+      if (!r) return;
+      commitCurrentReviewInputs();
+      r.status = r.missingPages.length > 0 ? '페이지 누락' : '완료';
+      renderDashboard();
+      showToast(`응답자 ${r.respondentId} 검수 내용이 저장되었습니다.`, 'success');
+
+      if (moveNext) {
+        const nextIdx = state.results.findIndex((item, i) => i > state.reviewIndex && item.status !== '완료');
+        if (nextIdx !== -1) openReviewPanel(nextIdx);
+        else if (state.reviewIndex + 1 < state.results.length) openReviewPanel(state.reviewIndex + 1);
+        else closeReviewPanel();
+      } else {
+        closeReviewPanel();
+      }
+    }
+
+    function closeReviewPanel() {
+      document.getElementById('reviewOverlay').classList.add('hidden');
+      state.reviewIndex = -1;
+    }
+
+    // ---- Settings Modal ----
+    function openSettingsModal() {
+      document.getElementById('apiKeyInput').value = state.settings.apiKey;
+      modelSelectDD = createCustomDropdown({
+        container: document.getElementById('modelSelectDropdown'),
+        value: state.settings.model,
+        options: [
+          {
+            value: 'jev-1.14',
+            label: 'jev-1.14',
+            badge: '권장',
+            badgeClass: 'bg-emerald-50 text-emerald-700',
+            desc: '다국어 · 이미지 입력 · 최신 모델',
+          },
+          {
+            value: 'jev-1.13',
+            label: 'jev-1.13',
+            desc: '이미지 입력 지원 이전 버전',
+          },
+        ],
+        onChange: (val) => { state.settings.model = val; },
+      });
+      document.getElementById('subjThresholdRange').value = state.settings.subjThreshold;
+      document.getElementById('subjThresholdVal').textContent = `${state.settings.subjThreshold.toFixed(2)} (${Math.round(state.settings.subjThreshold * 100)}%)`;
+      document.getElementById('choiceThresholdRange').value = state.settings.choiceThreshold;
+      document.getElementById('choiceThresholdVal').textContent = `${state.settings.choiceThreshold.toFixed(2)} (${Math.round(state.settings.choiceThreshold * 100)}%)`;
+      document.getElementById('settingsModal').classList.remove('hidden');
+    }
+
+    function closeSettingsModal() {
+      document.getElementById('settingsModal').classList.add('hidden');
+    }
+
+    function saveSettings() {
+      state.settings.apiKey = document.getElementById('apiKeyInput').value.trim();
+      if (modelSelectDD) state.settings.model = modelSelectDD.getValue();
+      state.settings.subjThreshold = parseFloat(document.getElementById('subjThresholdRange').value);
+      state.settings.choiceThreshold = parseFloat(document.getElementById('choiceThresholdRange').value);
+
+      const badge = document.getElementById('modeBadge');
+      if (state.settings.apiKey) {
+        badge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0';
+        badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>API 연결 (${state.settings.model})`;
+      } else {
+        badge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200 shrink-0';
+        badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>데모 모드`;
+      }
+
+      renderQuestions();
+      closeSettingsModal();
+      showToast('설정이 저장되었습니다.', 'success');
+    }
+
+    // ---- Helpers ----
+    function formatBytes(bytes) {
+      if (bytes < 1024) return bytes + ' B';
+      if (bytes < 1048576) return (bytes / 1024).toFixed(0) + ' KB';
+      return (bytes / 1048576).toFixed(1) + ' MB';
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    // ---- Init ----
+    window.addEventListener('DOMContentLoaded', () => {
+      renderTotalPagesDropdown();
+      renderGroupingModeDropdown();
+      renderQuestions();
+      updateGroupingModeUI();
+      switchTab(1);
+      lucide.createIcons();
+    });
+  </script>
+</body>
+</html>
