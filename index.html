@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Jev Survey Classifier - 다중 페이지 설문지 자동 분류기</title>
   <!-- Tailwind CSS -->
-  <script type="text/javascript" nonce="2ed32d9cc44b4bbd9d20b334fda" src="//local.adguard.org?ts=1797602438016&amp;type=content-script&amp;dmn=contribution.usercontent.google.com&amp;url=https%3A%2F%2Fcontribution.usercontent.google.com%2Fdownload%3Fc%3DCgxiYXJkX3N0b3JhZ2USUBINcmVzcG9uc2VfZGF0YRo_CjBkYWQ0ZDRjN2I4MzEwMDFhMDAwNjYyZThmNjk4Y2RhMzAxYWY5MmQxNTIzY2RmMjASCxIHENGA6e_2BRgB%26filename%3DJev_Survey_Classifier-v9.html%26opi%3D103135050%26authuser%3D2&amp;app=com.apple.Safari&amp;css=3&amp;js=1&amp;rel=1&amp;rji=1&amp;sbe=1"></script><script type="text/javascript" nonce="2ed32d9cc44b4bbd9d20b334fda" src="//local.adguard.org?ts=1797602438016&amp;name=AdGuard%20Extra&amp;type=user-script"></script><script src="https://cdn.tailwindcss.com"></script>
+  <script type="text/javascript" nonce="2ed32d9cc44b4bbd9d20b334fda" src="//local.adguard.org?ts=1797602438016&amp;type=content-script&amp;dmn=contribution.usercontent.google.com&amp;url=https%3A%2F%2Fcontribution.usercontent.google.com%2Fdownload%3Fc%3DCgxiYXJkX3N0b3JhZ2USUBINcmVzcG9uc2VfZGF0YRo_CjBhZWIwNGJkMWEzNDM3MzY1MDAwNjYyZTkxMzBiMTFhMDAxYWY5OTc5Y2MzNjQyMDESCxIHENGA6e_2BRgB%26filename%3DJev_Survey_Classifier-v10.html%26opi%3D103135050%26authuser%3D2&amp;app=com.apple.Safari&amp;css=3&amp;js=1&amp;rel=1&amp;rji=1&amp;sbe=1"></script><script type="text/javascript" nonce="2ed32d9cc44b4bbd9d20b334fda" src="//local.adguard.org?ts=1797602438016&amp;name=AdGuard%20Extra&amp;type=user-script"></script><script src="https://cdn.tailwindcss.com"></script>
   <!-- Pretendard Font -->
   <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css" />
   <!-- Lucide Icons -->
@@ -1188,13 +1188,13 @@
             questionsObj[q.id] = {
               type: 'choice',
               instructions: `[${p}p] ${q.title} 문항에서 체크된 보기를 고르세요.`,
-              criteria: opts,
+              criteria: opts.reduce((acc, o) => { acc[o] = o; return acc; }, {}),
             };
           } else if (q.type === 'age') {
             questionsObj[q.id] = {
               type: 'choice',
               instructions: `[${p}p] ${q.title} 칸에 적힌 손글씨 숫자는 몇 살입니까?`,
-              criteria: ['1', '2', '3', '... (1~100 전체)', '100', '미작성', '판독불가'],
+              criteria: { '1': '1', '2': '2', '...': '(1~100 전체)', '100': '100', '미작성': '미작성', '판독불가': '판독불가' },
             };
           } else {
             questionsObj[q.id] = {
@@ -1571,6 +1571,15 @@
       showToast('샘플 다중 페이지 설문 4세트(정상 2, 검수필요 1, 누락 1)를 불러왔습니다.', 'success');
     }
 
+    function optionsArrayToDict(arr) {
+      const obj = {};
+      arr.forEach(item => {
+        const key = String(item);
+        obj[key] = key;
+      });
+      return obj;
+    }
+
     // ---- Helper: Build Jev API Payload for a Single Page (systemone v1 schema) ----
     function buildQuestionsPayloadForPage(pageNum, pageQs) {
       const questionsObj = {};
@@ -1584,13 +1593,13 @@
           questionsObj[q.id] = {
             type: 'choice',
             instructions: `[${pageNum}p] ${q.title} 문항에서 체크된 보기를 고르세요.`,
-            criteria: opts,
+            criteria: optionsArrayToDict(opts),
           };
         } else if (q.type === 'age') {
           questionsObj[q.id] = {
             type: 'choice',
             instructions: `[${pageNum}p] ${q.title} 칸에 적힌 손글씨 숫자는 몇 살입니까?`,
-            criteria: [...AGE_OPTIONS, '미작성', '판독불가'],
+            criteria: optionsArrayToDict([...AGE_OPTIONS, '미작성', '판독불가']),
           };
         } else {
           questionsObj[q.id] = {
