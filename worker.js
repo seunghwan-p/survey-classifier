@@ -20,7 +20,7 @@ export default {
     const body = await request.text();
 
     try {
-      const apiResponse = await fetch("https://api.typesafe.ai/v1/classify", {
+      const apiResponse = await fetch("https://api.typesafe.ai/v1/systemone", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
