@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Jev Survey Classifier - 다중 페이지 설문지 자동 분류기</title>
   <!-- Tailwind CSS -->
-  <script type="text/javascript" nonce="2ed32d9cc44b4bbd9d20b334fda" src="//local.adguard.org?ts=1797595234131&amp;type=content-script&amp;dmn=contribution.usercontent.google.com&amp;url=https%3A%2F%2Fcontribution.usercontent.google.com%2Fdownload%3Fc%3DCgxiYXJkX3N0b3JhZ2USUBINcmVzcG9uc2VfZGF0YRo_CjA5ZGE3Y2VjOTk2YzBlNDk0MDAwNjYyZThjOWE2YThjOTAxNTZiODIzZjYyM2YxMzYSCxIHENGA6e_2BRgB%26filename%3DJev_Survey_Classifier-v8.html%26opi%3D103135050%26authuser%3D2&amp;app=com.apple.Safari&amp;css=3&amp;js=1&amp;rel=1&amp;rji=1&amp;sbe=1"></script><script type="text/javascript" nonce="2ed32d9cc44b4bbd9d20b334fda" src="//local.adguard.org?ts=1797595234131&amp;name=AdGuard%20Extra&amp;type=user-script"></script><script src="https://cdn.tailwindcss.com"></script>
+  <script type="text/javascript" nonce="2ed32d9cc44b4bbd9d20b334fda" src="//local.adguard.org?ts=1797602438016&amp;type=content-script&amp;dmn=contribution.usercontent.google.com&amp;url=https%3A%2F%2Fcontribution.usercontent.google.com%2Fdownload%3Fc%3DCgxiYXJkX3N0b3JhZ2USUBINcmVzcG9uc2VfZGF0YRo_CjBkYWQ0ZDRjN2I4MzEwMDFhMDAwNjYyZThmNjk4Y2RhMzAxYWY5MmQxNTIzY2RmMjASCxIHENGA6e_2BRgB%26filename%3DJev_Survey_Classifier-v9.html%26opi%3D103135050%26authuser%3D2&amp;app=com.apple.Safari&amp;css=3&amp;js=1&amp;rel=1&amp;rji=1&amp;sbe=1"></script><script type="text/javascript" nonce="2ed32d9cc44b4bbd9d20b334fda" src="//local.adguard.org?ts=1797602438016&amp;name=AdGuard%20Extra&amp;type=user-script"></script><script src="https://cdn.tailwindcss.com"></script>
   <!-- Pretendard Font -->
   <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css" />
   <!-- Lucide Icons -->
@@ -1187,19 +1187,19 @@
             }
             questionsObj[q.id] = {
               type: 'choice',
-              prompt: `[${p}p] ${q.title} 문항에서 체크된 보기를 고르세요.`,
-              options: opts,
+              instructions: `[${p}p] ${q.title} 문항에서 체크된 보기를 고르세요.`,
+              criteria: opts,
             };
           } else if (q.type === 'age') {
             questionsObj[q.id] = {
               type: 'choice',
-              prompt: `[${p}p] ${q.title} 칸에 적힌 손글씨 숫자는 몇 살입니까?`,
-              options: ['1', '2', '3', '... (1~100 전체)', '100', '미작성', '판독불가'],
+              instructions: `[${p}p] ${q.title} 칸에 적힌 손글씨 숫자는 몇 살입니까?`,
+              criteria: ['1', '2', '3', '... (1~100 전체)', '100', '미작성', '판독불가'],
             };
           } else {
             questionsObj[q.id] = {
               type: 'noul',
-              prompt: `[${p}p] ${q.prompt || '주관식 칸에 손글씨가 있습니까?'}`,
+              instructions: `[${p}p] ${q.prompt || '주관식 칸에 손글씨가 있습니까?'}`,
             };
           }
         });
@@ -1571,7 +1571,7 @@
       showToast('샘플 다중 페이지 설문 4세트(정상 2, 검수필요 1, 누락 1)를 불러왔습니다.', 'success');
     }
 
-    // ---- Helper: Build Jev API Payload for a Single Page ----
+    // ---- Helper: Build Jev API Payload for a Single Page (systemone v1 schema) ----
     function buildQuestionsPayloadForPage(pageNum, pageQs) {
       const questionsObj = {};
       pageQs.forEach(q => {
@@ -1583,19 +1583,19 @@
           }
           questionsObj[q.id] = {
             type: 'choice',
-            prompt: `[${pageNum}p] ${q.title} 문항에서 체크된 보기를 고르세요.`,
-            options: opts,
+            instructions: `[${pageNum}p] ${q.title} 문항에서 체크된 보기를 고르세요.`,
+            criteria: opts,
           };
         } else if (q.type === 'age') {
           questionsObj[q.id] = {
             type: 'choice',
-            prompt: `[${pageNum}p] ${q.title} 칸에 적힌 손글씨 숫자는 몇 살입니까?`,
-            options: [...AGE_OPTIONS, '미작성', '판독불가'],
+            instructions: `[${pageNum}p] ${q.title} 칸에 적힌 손글씨 숫자는 몇 살입니까?`,
+            criteria: [...AGE_OPTIONS, '미작성', '판독불가'],
           };
         } else {
           questionsObj[q.id] = {
             type: 'noul',
-            prompt: `[${pageNum}p] ${q.prompt || '주관식 칸에 손글씨가 있습니까?'}`,
+            instructions: `[${pageNum}p] ${q.prompt || '주관식 칸에 손글씨가 있습니까?'}`,
           };
         }
       });
@@ -1693,14 +1693,14 @@
                 let val = '판독불가';
                 let conf = 0;
                 if (raw && typeof raw === 'object') {
-                  val = raw.value ?? raw.answer ?? raw.label ?? (raw.probability !== undefined ? (raw.probability >= state.settings.subjThreshold ? '확인 필요' : '없음') : '판독불가');
-                  conf = Number(raw.confidence ?? raw.score ?? raw.probability ?? 0);
+                  val = raw.choice ?? raw.value ?? raw.answer ?? raw.label ?? (raw.noul !== undefined ? (raw.noul >= state.settings.subjThreshold ? '확인 필요' : '없음') : (raw.probability !== undefined ? (raw.probability >= state.settings.subjThreshold ? '확인 필요' : '없음') : '판독불가'));
+                  conf = Number(raw.confidence ?? raw.score ?? raw.noul ?? raw.probability ?? 0);
                 } else if (raw !== undefined && raw !== null) {
                   val = String(raw);
                   conf = 1;
                 }
-                if (q.type === 'noul' && (raw?.probability !== undefined || typeof raw?.score === 'number')) {
-                  const prob = Number(raw.probability ?? raw.score ?? conf);
+                if (q.type === 'noul' && (raw?.noul !== undefined || raw?.probability !== undefined || typeof raw?.score === 'number')) {
+                  const prob = Number(raw.noul ?? raw.probability ?? raw.score ?? conf);
                   conf = prob;
                   val = prob >= state.settings.subjThreshold ? '확인 필요' : '없음';
                   if (val === '확인 필요') hasReviewIssue = true;
