@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Jev Survey Classifier - 다중 페이지 설문지 자동 분류기</title>
   <!-- Tailwind CSS -->
-  <script type="text/javascript" nonce="2ed32d9cc44b4bbd9d20b334fda" src="//local.adguard.org?ts=1797595234131&amp;type=content-script&amp;dmn=contribution.usercontent.google.com&amp;url=https%3A%2F%2Fcontribution.usercontent.google.com%2Fdownload%3Fc%3DCgxiYXJkX3N0b3JhZ2USUBINcmVzcG9uc2VfZGF0YRo_CjA3MzRmZjkzMTZmYjM3N2UyMDAwNjYyZTdhODE2YjI4MDA4ZWI2MzRlODIwNDQxZTkSCxIHENGA6e_2BRgB%26filename%3DJev_Survey_Classifier-v4.html%26opi%3D103135050%26authuser%3D2&amp;app=com.apple.Safari&amp;css=3&amp;js=1&amp;rel=1&amp;rji=1&amp;sbe=1"></script><script type="text/javascript" nonce="2ed32d9cc44b4bbd9d20b334fda" src="//local.adguard.org?ts=1797595234131&amp;name=AdGuard%20Extra&amp;type=user-script"></script><script src="https://cdn.tailwindcss.com"></script>
+  <script type="text/javascript" nonce="2ed32d9cc44b4bbd9d20b334fda" src="//local.adguard.org?ts=1797595234131&amp;type=content-script&amp;dmn=contribution.usercontent.google.com&amp;url=https%3A%2F%2Fcontribution.usercontent.google.com%2Fdownload%3Fc%3DCgxiYXJkX3N0b3JhZ2USUBINcmVzcG9uc2VfZGF0YRo_CjBkNzJiNThmZjlmNmI3ZmQyMDAwNjYyZTdkYTQ3NzYzZDAxYWY5OTgyY2YzNjU2ZDYSCxIHENGA6e_2BRgB%26filename%3DJev_Survey_Classifier-v5.html%26opi%3D103135050%26authuser%3D2&amp;app=com.apple.Safari&amp;css=3&amp;js=1&amp;rel=1&amp;rji=1&amp;sbe=1"></script><script type="text/javascript" nonce="2ed32d9cc44b4bbd9d20b334fda" src="//local.adguard.org?ts=1797595234131&amp;name=AdGuard%20Extra&amp;type=user-script"></script><script src="https://cdn.tailwindcss.com"></script>
   <!-- Pretendard Font -->
   <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css" />
   <!-- Lucide Icons -->
@@ -864,12 +864,21 @@
         if (q.type === 'choice') {
           configHtml = `
             <div class="md:col-span-12">
-              <label class="block text-[11px] font-semibold text-slate-500 mb-1">선택 보기 (쉼표로 구분)</label>
-              <input type="text" value="${escapeHtml(q.options.join(', '))}" onchange="updateQuestionField(${idx}, 'options', this.value)" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600" />
-              <label class="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none mt-2">
-                <input type="checkbox" ${q.detectAnomaly ? 'checked' : ''} onchange="updateQuestionField(${idx}, 'detectAnomaly', this.checked)" class="rounded border-slate-300 text-brand-600" />
-                <span>미체크 / 중복체크 자동 탐지 옵션 포함</span>
-              </label>
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <label class="block text-[11px] font-semibold text-slate-500">선택 보기 (쉼표로 구분 · <code>1~100</code> 입력 가능)</label>
+                <button type="button" onclick="fillChoiceRange(${idx}, 1, 100)" class="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-md transition-colors">
+                  <i data-lucide="hash" class="w-3 h-3"></i>
+                  1~100 자동 채우기
+                </button>
+              </div>
+              <input type="text" value="${escapeHtml(q.options.join(', '))}" onchange="updateQuestionField(${idx}, 'options', this.value)" placeholder="예: 매우 만족, 만족, 보통 또는 1~100" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600" />
+              <div class="flex flex-wrap items-center justify-between gap-2 mt-2">
+                <label class="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
+                  <input type="checkbox" ${q.detectAnomaly ? 'checked' : ''} onchange="updateQuestionField(${idx}, 'detectAnomaly', this.checked)" class="rounded border-slate-300 text-brand-600" />
+                  <span>미체크 / 중복체크 자동 탐지 옵션 포함</span>
+                </label>
+                <span class="text-[11px] text-slate-400">현재 보기 ${q.options.length}개</span>
+              </div>
             </div>
           `;
         } else if (q.type === 'age') {
@@ -978,10 +987,36 @@
       updatePayloadPreview();
     }
 
+    function expandOptionRanges(rawStr) {
+      const tokens = rawStr.split(',').map(s => s.trim()).filter(Boolean);
+      const result = [];
+      tokens.forEach(tok => {
+        const m = tok.match(/^(\d+)\s*[~\-]\s*(\d+)$/);
+        if (m) {
+          const start = Number(m[1]);
+          const end = Number(m[2]);
+          if (start <= end && (end - start) <= 200) {
+            for (let n = start; n <= end; n++) result.push(String(n));
+            return;
+          }
+        }
+        result.push(tok);
+      });
+      return result;
+    }
+
+    function fillChoiceRange(idx, start, end) {
+      state.questions[idx].options = Array.from({ length: end - start + 1 }, (_, i) => String(start + i));
+      renderQuestions();
+      showToast(`문항 ${state.questions[idx].id}에 ${start}~${end} 보기를 채웠습니다.`, 'success');
+    }
+
     function updateQuestionField(idx, field, value) {
       if (field === 'options') {
-        const opts = value.split(',').map(s => s.trim()).filter(Boolean);
+        const opts = expandOptionRanges(value);
         state.questions[idx].options = opts.length ? opts : ['보기1', '보기2'];
+        renderQuestions();
+        return;
       } else if (field === 'id') {
         state.questions[idx].id = value.trim() || `q${idx + 1}`;
       } else {
@@ -1757,6 +1792,7 @@
         let isSearchable = false;
 
         if (q.type === 'choice') {
+          if (q.options.length > 10) isSearchable = true;
           opts = q.options.map(o => ({ value: o, label: o, dot: 'bg-brand-500' }));
           if (q.detectAnomaly) {
             if (!q.options.includes('미체크')) opts.push({ value: '미체크', label: '미체크', dot: 'bg-rose-500', badge: '누락', badgeClass: 'bg-rose-50 text-rose-700' });
