@@ -2,6 +2,11 @@ export default {
   async fetch(request, env) {
     const ALLOWED_ORIGIN = "https://seunghwan-p.github.io";
 
+    const origin = request.headers.get("Origin");
+    if (origin !== ALLOWED_ORIGIN) {
+      return new Response("Forbidden", { status: 403 });
+    }
+
     const corsHeaders = {
       "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
       "Access-Control-Allow-Methods": "POST, OPTIONS",
