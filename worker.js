@@ -10,7 +10,7 @@ export default {
     const corsHeaders = {
       "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
       "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization, TypeSafe-Danger-Zone-Images, X-Access-Pin",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization, TypeSafe-Danger-Zone-Images, X-Access-Pin, X-Verify-Only",
     };
 
     // 브라우저의 OPTIONS 프리플라이트 요청 허용 (405 방지)
@@ -31,6 +31,14 @@ export default {
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
+    }
+
+    // 잠금 화면 전용 비밀번호 확인 요청 (TypeSafe API 크레딧 소모 없음)
+    if (request.headers.get("X-Verify-Only") === "true") {
+      return new Response(JSON.stringify({ ok: true, pinConfigured: Boolean(env.ACCESS_PIN) }), {
+        status: 200,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
     }
 
     const body = await request.text();
