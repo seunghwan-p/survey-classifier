@@ -956,10 +956,16 @@
               </div>
               <input type="text" value="${escapeHtml(q.options.join(', '))}" onchange="updateQuestionField(${idx}, 'options', this.value)" placeholder="예: 매우 만족, 만족, 보통 또는 1~100" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600" />
               <div class="flex flex-wrap items-center justify-between gap-2 mt-2">
-                <label class="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
-                  <input type="checkbox" ${q.detectAnomaly ? 'checked' : ''} onchange="updateQuestionField(${idx}, 'detectAnomaly', this.checked)" class="rounded border-slate-300 text-brand-600" />
-                  <span>미체크 / 중복체크 자동 탐지 옵션 포함</span>
-                </label>
+                <div class="flex flex-wrap items-center gap-4">
+                  <label class="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
+                    <input type="checkbox" ${q.multiSelect ? 'checked' : ''} onchange="updateQuestionField(${idx}, 'multiSelect', this.checked)" class="rounded border-slate-300 text-brand-600" />
+                    <span class="font-medium text-brand-700">복수응답 (모두 선택)</span>
+                  </label>
+                  <label class="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none ${q.multiSelect ? 'opacity-50' : ''}">
+                    <input type="checkbox" ${q.detectAnomaly ? 'checked' : ''} onchange="updateQuestionField(${idx}, 'detectAnomaly', this.checked)" class="rounded border-slate-300 text-brand-600" />
+                    <span>미체크 / 중복체크 자동 탐지 옵션 포함</span>
+                  </label>
+                </div>
                 <span class="text-[11px] text-slate-400">현재 보기 ${q.options.length}개</span>
               </div>
             </div>
@@ -1750,16 +1756,25 @@
       const questionsObj = {};
       pageQs.forEach(q => {
         if (q.type === 'choice') {
-          const opts = [...q.options];
-          if (q.detectAnomaly) {
-            if (!opts.includes('미체크')) opts.push('미체크');
-            if (!opts.includes('중복체크')) opts.push('중복체크');
+          if (q.multiSelect && q.options.length > 0 && q.options.length <= 20) {
+            q.options.forEach((opt, optIdx) => {
+              questionsObj[`${q.id}__m${optIdx}`] = {
+                type: 'noul',
+                instructions: `[${pageNum}p] ${q.title} 문항의 보기 "${opt}" 항목에 체크(✓, V, O, 동그라미 등) 표시가 되어 있습니까?`,
+              };
+            });
+          } else {
+            const opts = [...q.options];
+            if (q.detectAnomaly) {
+              if (!opts.includes('미체크')) opts.push('미체크');
+              if (!opts.includes('중복체크')) opts.push('중복체크');
+            }
+            questionsObj[q.id] = {
+              type: 'choice',
+              instructions: `[${pageNum}p] ${q.title} 문항에서 체크된 보기를 고르세요.`,
+              criteria: optionsArrayToDict(opts),
+            };
           }
-          questionsObj[q.id] = {
-            type: 'choice',
-            instructions: `[${pageNum}p] ${q.title} 문항에서 체크된 보기를 고르세요.`,
-            criteria: optionsArrayToDict(opts),
-          };
         } else if (q.type === 'age') {
           const digitCrit = optionsArrayToDict(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '미작성', '판독불가']);
           questionsObj[`${q.id}__tens`] = {
@@ -2040,6 +2055,36 @@
                       hasReviewIssue = true;
                     }
                     answers[q.id] = { value: ageVal, confidence: minConf, page: pNum };
+                    return;
+                  }
+                  if (q.type === 'choice' && q.multiSelect && q.options.length > 0 && q.options.length <= 20) {
+                    const selected = [];
+                    let minSelectedConf = 1;
+                    let maxProb = 0;
+                    q.options.forEach((opt, optIdx) => {
+                      const rawM = apiResult[`${q.id}__m${optIdx}`];
+                      let prob = 0;
+                      if (rawM && typeof rawM === 'object') {
+                        prob = Number(rawM.noul ?? rawM.probability ?? rawM.score ?? rawM.confidence ?? 0);
+                      } else if (typeof rawM === 'number') {
+                        prob = rawM;
+                      }
+                      if (isNaN(prob)) prob = 0;
+                      if (prob > maxProb) maxProb = prob;
+                      if (prob >= 0.5) {
+                        selected.push(opt);
+                        if (prob < minSelectedConf) minSelectedConf = prob;
+                      }
+                      if (prob >= 0.3 && prob < 0.7) {
+                        hasReviewIssue = true;
+                      }
+                    });
+                    const multiVal = selected.length > 0 ? selected.join(', ') : '미체크';
+                    const finalConf = selected.length > 0 ? minSelectedConf : +(1 - maxProb).toFixed(2);
+                    if (finalConf < state.settings.choiceThreshold) {
+                      hasReviewIssue = true;
+                    }
+                    answers[q.id] = { value: multiVal, confidence: isNaN(finalConf) ? 0 : finalConf, page: pNum };
                     return;
                   }
                   const raw = apiResult[q.id];
@@ -2441,6 +2486,62 @@
         let opts = [];
         let isSearchable = false;
 
+        if (q.type === 'choice' && q.multiSelect) {
+          const box = document.getElementById(`reviewQDD_${q.id}`);
+          const currentSelected = new Set(
+            String(ans.value || '')
+              .split(',')
+              .map(s => s.trim())
+              .filter(s => s && s !== '미체크' && s !== '판독불가' && s !== 'API 오류')
+          );
+          const wrap = document.createElement('div');
+          wrap.className = 'flex flex-wrap gap-1.5';
+
+          const syncMultiValue = () => {
+            const ordered = q.options.filter(o => currentSelected.has(o));
+            const extra = [...currentSelected].filter(o => !q.options.includes(o));
+            const all = [...ordered, ...extra];
+            const val = all.length > 0 ? all.join(', ') : '미체크';
+            if (!r.answers[q.id]) r.answers[q.id] = { value: val, confidence: 1 };
+            else r.answers[q.id].value = val;
+            renderChips();
+          };
+
+          const renderChips = () => {
+            wrap.innerHTML = '';
+            q.options.forEach(opt => {
+              const active = currentSelected.has(opt);
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.textContent = opt;
+              btn.className = active
+                ? 'px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-brand-600 text-white border border-brand-600 shadow-sm transition-colors'
+                : 'px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white text-slate-700 border border-slate-300 hover:bg-slate-100 transition-colors';
+              btn.onclick = () => {
+                if (currentSelected.has(opt)) currentSelected.delete(opt);
+                else currentSelected.add(opt);
+                syncMultiValue();
+              };
+              wrap.appendChild(btn);
+            });
+            const noneBtn = document.createElement('button');
+            noneBtn.type = 'button';
+            noneBtn.textContent = '미체크';
+            noneBtn.className = currentSelected.size === 0
+              ? 'px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 text-white border border-rose-600 shadow-sm transition-colors'
+              : 'px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white text-rose-600 border border-rose-200 hover:bg-rose-50 transition-colors';
+            noneBtn.onclick = () => {
+              currentSelected.clear();
+              syncMultiValue();
+            };
+            wrap.appendChild(noneBtn);
+          };
+
+          renderChips();
+          box.innerHTML = '';
+          box.appendChild(wrap);
+          return;
+        }
         if (q.type === 'choice') {
           if (q.options.length > 10) isSearchable = true;
           opts = q.options.map(o => ({ value: o, label: o, dot: 'bg-brand-500' }));
