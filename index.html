@@ -483,6 +483,16 @@
             </div>
             <input type="range" id="choiceThresholdRange" min="0.5" max="0.99" step="0.01" value="0.85" oninput="document.getElementById('choiceThresholdVal').textContent = `${Number(this.value).toFixed(2)} (${Math.round(this.value * 100)}%)`" class="w-full" />
           </div>
+
+          <div class="pt-1 border-t border-slate-100">
+            <label class="flex items-start gap-2.5 cursor-pointer select-none">
+              <input type="checkbox" id="enhanceContrastCheckbox" checked class="mt-0.5 rounded border-slate-300 text-brand-600 focus:ring-brand-500" />
+              <span>
+                <span class="block text-xs font-semibold text-slate-700">전송 전 이미지 대비 보정</span>
+                <span class="block text-[11px] text-slate-500 mt-0.5">API 전송용 리사이즈 이미지의 대비·밝기를 살짝 높여 연한 볼펜 체크나 그림자 진 스캔본 판독을 돕습니다. (검수 화면 원본은 그대로 유지)</span>
+              </span>
+            </label>
+          </div>
         </div>
       </div>
 
@@ -843,6 +853,7 @@
         model: 'jev-1.16.0',
         subjThreshold: 0.30,
         choiceThreshold: 0.85,
+        enhanceContrast: true,
       },
       questions: JSON.parse(JSON.stringify(DEFAULT_QUESTIONS)),
       files: [],    // { id, name, size, dataUrl, rotation: 0|90|180|270, respondentId?, pageNum?, isSample, sampleMeta? }
@@ -968,13 +979,43 @@
                 </div>
                 <span class="text-[11px] text-slate-400">현재 보기 ${q.options.length}개</span>
               </div>
+              <div class="mt-2.5">
+                <label class="block text-[11px] font-semibold text-slate-500 mb-1">판별 힌트 (선택 · 오탐 방지 가이드)</label>
+                <input type="text" value="${escapeHtml(q.hint || '')}" oninput="updateQuestionField(${idx}, 'hint', this.value)" placeholder="예: 빈칸·밑줄만 있으면 무조건 미체크 / 보기 옆 번호 무시" class="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-xl bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600" />
+              </div>
+            </div>
+          `;
+        } else if (q.type === 'score') {
+          configHtml = `
+            <div class="md:col-span-12 space-y-2">
+              <div>
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+                  <label class="block text-[11px] font-semibold text-slate-500">순서형 척도 단계 (낮은 값 → 높은 값, 쉼표 구분 · 2~10개)</label>
+                  <span class="text-[11px] text-teal-700 font-medium">현재 ${q.options.length}단계</span>
+                </div>
+                <input type="text" value="${escapeHtml((q.options || []).join(', '))}" onchange="updateQuestionField(${idx}, 'options', this.value)" placeholder="예: 매우 불만족, 불만족, 보통, 만족, 매우 만족" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-500 mb-1">판별 힌트 (선택 · 오탐 방지 가이드)</label>
+                <input type="text" value="${escapeHtml(q.hint || '')}" oninput="updateQuestionField(${idx}, 'hint', this.value)" placeholder="예: 체크된 칸의 점수를 고르고 빈칸이면 낮은 신뢰도로 표시" class="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-xl bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600" />
+              </div>
+              <div class="flex flex-wrap items-center gap-2 text-xs text-teal-800 bg-teal-50/70 border border-teal-200/80 rounded-xl px-3 py-2">
+                <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5 text-teal-600 shrink-0"></i>
+                <span><strong>TypeSafe Score 타입</strong> (순서형 2~10단계 척도 · 신뢰도 <strong>${Math.round(state.settings.choiceThreshold * 100)}%</strong> 미만 시 검수 필요)</span>
+              </div>
             </div>
           `;
         } else if (q.type === 'age') {
           configHtml = `
-            <div class="md:col-span-12 flex flex-wrap items-center gap-2 text-xs text-violet-800 bg-violet-50/70 border border-violet-200/80 rounded-xl px-3 py-2">
-              <i data-lucide="hash" class="w-3.5 h-3.5 text-violet-600 shrink-0"></i>
-              <span><strong>십의 자리·일의 자리 (0~9)</strong> 분할 판독 + <code>미작성</code>, <code>판독불가</code> 자동 포함 · 신뢰도 <strong>${Math.round(state.settings.choiceThreshold * 100)}%</strong> 미만 시 검수 필요</span>
+            <div class="md:col-span-12 space-y-2">
+              <div class="flex flex-wrap items-center gap-2 text-xs text-violet-800 bg-violet-50/70 border border-violet-200/80 rounded-xl px-3 py-2">
+                <i data-lucide="hash" class="w-3.5 h-3.5 text-violet-600 shrink-0"></i>
+                <span><strong>십의 자리·일의 자리 (0~9)</strong> 분할 판독 + <code>미작성</code>, <code>판독불가</code> 자동 포함 · 신뢰도 <strong>${Math.round(state.settings.choiceThreshold * 100)}%</strong> 미만 시 검수 필요</span>
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-500 mb-1">판별 힌트 (선택)</label>
+                <input type="text" value="${escapeHtml(q.hint || '')}" oninput="updateQuestionField(${idx}, 'hint', this.value)" placeholder="예: 만 나이 칸만 읽고 생년월일은 무시" class="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-xl bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600" />
+              </div>
             </div>
           `;
         } else if (q.type === 'phone') {
@@ -997,6 +1038,10 @@
                     ${opt.label}
                   </button>
                 `).join('')}
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-500 mb-1">판별 힌트 (선택)</label>
+                <input type="text" value="${escapeHtml(q.hint || '')}" oninput="updateQuestionField(${idx}, 'hint', this.value)" placeholder="예: 경품 응모란의 010 번호만 읽고 다른 숫자 무시" class="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-xl bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600" />
               </div>
             </div>
           `;
@@ -1050,6 +1095,15 @@
           icon: 'check-square',
           iconClass: 'text-brand-600',
           desc: '체크박스·객관식 보기 선택',
+        },
+        {
+          value: 'score',
+          label: 'Score (척도 2~10)',
+          badge: '척도',
+          badgeClass: 'bg-teal-50 text-teal-700',
+          icon: 'sliders-horizontal',
+          iconClass: 'text-teal-600',
+          desc: '만족도 등 순서 있는 2~10단계 척도',
         },
         {
           value: 'age',
@@ -1153,6 +1207,7 @@
           model: state.settings.model,
           subjThreshold: state.settings.subjThreshold,
           choiceThreshold: state.settings.choiceThreshold,
+          enhanceContrast: state.settings.enhanceContrast,
         },
         questions: state.questions,
       };
@@ -1193,6 +1248,7 @@
             }
             if (typeof data.settings.subjThreshold === 'number') state.settings.subjThreshold = data.settings.subjThreshold;
             if (typeof data.settings.choiceThreshold === 'number') state.settings.choiceThreshold = data.settings.choiceThreshold;
+            if (typeof data.settings.enhanceContrast === 'boolean') state.settings.enhanceContrast = data.settings.enhanceContrast;
           }
           state.questions = data.questions;
           if (totalPagesDD) totalPagesDD.setValue(String(state.totalPages));
@@ -1237,6 +1293,9 @@
       if (newType === 'choice' && (!q.options || !q.options.length)) {
         q.options = ['예', '아니오'];
         q.detectAnomaly = true;
+      }
+      if (newType === 'score' && (!q.options || q.options.length < 2 || q.options.length > 10)) {
+        q.options = ['1점(매우 불만족)', '2점(불만족)', '3점(보통)', '4점(만족)', '5점(매우 만족)'];
       }
       if (newType === 'noul' && !q.prompt) {
         q.prompt = '주관식 답변 칸에 손글씨가 작성되어 있습니까?';
@@ -1777,12 +1836,14 @@
     function buildQuestionsPayloadForPage(pageNum, pageQs) {
       const questionsObj = {};
       pageQs.forEach(q => {
+        const hintText = (q.hint || '').trim();
+        const hintSuffix = hintText ? ` (판별 기준: ${hintText})` : '';
         if (q.type === 'choice') {
           if (q.multiSelect && q.options.length > 0 && q.options.length <= 20) {
             q.options.forEach((opt, optIdx) => {
               questionsObj[`${q.id}__m${optIdx}`] = {
                 type: 'noul',
-                instructions: `[${pageNum}p] ${q.title} 문항의 보기 "${opt}" 항목에 체크(✓, V, O, 동그라미 등) 표시가 되어 있습니까?`,
+                instructions: `[${pageNum}p] ${q.title} 문항의 보기 "${opt}" 항목에 체크(✓, V, O, 동그라미 등) 표시가 되어 있습니까?${hintSuffix}`,
               };
             });
           } else {
@@ -1793,20 +1854,28 @@
             }
             questionsObj[q.id] = {
               type: 'choice',
-              instructions: `[${pageNum}p] ${q.title} 문항에서 체크된 보기를 고르세요.`,
+              instructions: `[${pageNum}p] ${q.title} 문항에서 체크된 보기를 고르세요.${hintSuffix}`,
               criteria: optionsArrayToDict(opts),
             };
           }
+        } else if (q.type === 'score') {
+          const levels = (q.options || []).slice(0, 10);
+          const criteriaLevels = levels.length >= 2 ? levels : ['낮음', '높음'];
+          questionsObj[q.id] = {
+            type: 'score',
+            instructions: `[${pageNum}p] ${q.title} 문항에서 체크되거나 표시된 평가 단계를 고르세요.${hintSuffix}`,
+            criteria: criteriaLevels,
+          };
         } else if (q.type === 'age') {
           const digitCrit = optionsArrayToDict(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '미작성', '판독불가']);
           questionsObj[`${q.id}__tens`] = {
             type: 'choice',
-            instructions: `[${pageNum}p] ${q.title} 손글씨 입력 칸에 적힌 숫자 중 십의 자리 숫자(첫 번째 숫자, 한 자릿수면 0)는 몇입니까? 칸이 비어 있으면 미작성을 고르세요.`,
+            instructions: `[${pageNum}p] ${q.title} 손글씨 입력 칸에 적힌 숫자 중 십의 자리 숫자(첫 번째 숫자, 한 자릿수면 0)는 몇입니까? 칸이 비어 있으면 미작성을 고르세요.${hintSuffix}`,
             criteria: digitCrit,
           };
           questionsObj[`${q.id}__ones`] = {
             type: 'choice',
-            instructions: `[${pageNum}p] ${q.title} 손글씨 입력 칸에 적힌 숫자 중 일의 자리 숫자(두 번째 숫자)는 몇입니까? 칸이 비어 있으면 미작성을 고르세요.`,
+            instructions: `[${pageNum}p] ${q.title} 손글씨 입력 칸에 적힌 숫자 중 일의 자리 숫자(두 번째 숫자)는 몇입니까? 칸이 비어 있으면 미작성을 고르세요.${hintSuffix}`,
             criteria: digitCrit,
           };
         } else if (q.type === 'phone') {
@@ -1824,22 +1893,22 @@
           digitPrompts.forEach((desc, dIdx) => {
             questionsObj[`${q.id}__d${dIdx + 1}`] = {
               type: 'choice',
-              instructions: `[${pageNum}p] 휴대전화 번호 칸에 적힌 손글씨 번호(010-XXXX-YYYY)에서 ${desc}는 몇입니까?`,
+              instructions: `[${pageNum}p] 휴대전화 번호 칸에 적힌 손글씨 번호(010-XXXX-YYYY)에서 ${desc}는 몇입니까?${hintSuffix}`,
               criteria: digitCrit,
             };
           });
         } else {
           questionsObj[q.id] = {
             type: 'noul',
-            instructions: `[${pageNum}p] ${q.prompt || '주관식 칸에 손글씨가 있습니까?'}`,
+            instructions: `[${pageNum}p] ${q.prompt || '주관식 칸에 손글씨가 있습니까?'}${hintSuffix}`,
           };
         }
       });
       return questionsObj;
     }
 
-    // ---- Helper: Resize/crop images for TypeSafe API (max 1280px, optional vertical crop) ----
-    function prepareImageForApi(dataUrl, maxDim = 1280, cropMode = 'full') {
+    // ---- Helper: Resize/crop/contrast-enhance images for TypeSafe API (max 1280px, optional vertical crop) ----
+    function prepareImageForApi(dataUrl, maxDim = 1280, cropMode = 'full', enhanceContrast = state.settings.enhanceContrast) {
       return new Promise((resolve) => {
         const img = new Image();
         img.onload = () => {
@@ -1850,20 +1919,23 @@
           else if (cropMode === 'middle') { sy = Math.round(h * 0.28); sh = Math.round(h * 0.44); }
           else if (cropMode === 'bottom') { sy = Math.round(h * 0.55); sh = h - sy; }
 
-          if (cropMode === 'full' && w <= maxDim && h <= maxDim) {
+          if (!enhanceContrast && cropMode === 'full' && w <= maxDim && h <= maxDim) {
             const mimeMatch = dataUrl.match(/^data:image\/(png|jpe?g);base64,/i);
             const format = mimeMatch ? (mimeMatch[1].toLowerCase() === 'jpg' ? 'jpeg' : mimeMatch[1].toLowerCase()) : 'png';
             const base64Data = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
             resolve({ format, base64Data });
             return;
           }
-          const scale = Math.min(1.5, maxDim / Math.max(w, sh));
-          const nw = Math.round(w * scale);
-          const nh = Math.round(sh * scale);
+          const scale = Math.min(cropMode === 'full' ? 1 : 1.5, maxDim / Math.max(w, sh));
+          const nw = Math.max(1, Math.round(w * scale));
+          const nh = Math.max(1, Math.round(sh * scale));
           const canvas = document.createElement('canvas');
           canvas.width = nw;
           canvas.height = nh;
           const ctx = canvas.getContext('2d');
+          if (enhanceContrast && typeof ctx.filter !== 'undefined') {
+            ctx.filter = 'contrast(1.22) brightness(1.04)';
+          }
           ctx.drawImage(img, 0, sy, w, sh, 0, 0, nw, nh);
           const resizedUrl = canvas.toDataURL('image/jpeg', 0.90);
           resolve({ format: 'jpeg', base64Data: resizedUrl.split(',')[1] });
@@ -2132,6 +2204,26 @@
                       hasReviewIssue = true;
                     }
                     answers[q.id] = { value: multiVal, confidence: isNaN(finalConf) ? 0 : finalConf, page: pNum };
+                    return;
+                  }
+                  if (q.type === 'score') {
+                    const rawS = apiResult[q.id];
+                    const levels = (q.options || []).slice(0, 10);
+                    let scoreVal = '판독불가';
+                    let scoreConf = 0;
+                    if (rawS && typeof rawS === 'object' && typeof rawS.score === 'number') {
+                      const idx = Math.max(0, Math.min(Math.max(0, levels.length - 1), Math.round(rawS.score)));
+                      scoreVal = levels[idx] ?? rawS.legend?.[String(idx)] ?? String(idx + 1);
+                      scoreConf = Number(rawS.confidence ?? 0);
+                    } else if (typeof rawS === 'number') {
+                      const idx = Math.max(0, Math.min(Math.max(0, levels.length - 1), Math.round(rawS)));
+                      scoreVal = levels[idx] ?? String(idx + 1);
+                      scoreConf = 1;
+                    }
+                    if (isNaN(scoreConf) || scoreConf < state.settings.choiceThreshold || scoreVal === '판독불가') {
+                      hasReviewIssue = true;
+                    }
+                    answers[q.id] = { value: String(scoreVal), confidence: isNaN(scoreConf) ? 0 : scoreConf, page: pNum };
                     return;
                   }
                   const raw = apiResult[q.id];
@@ -2589,7 +2681,11 @@
           box.appendChild(wrap);
           return;
         }
-        if (q.type === 'choice') {
+        if (q.type === 'score') {
+          if (q.options.length > 10) isSearchable = true;
+          opts = q.options.map(o => ({ value: o, label: o, dot: 'bg-teal-500' }));
+          opts.push({ value: '미체크', label: '미체크', dot: 'bg-rose-500', badge: '누락', badgeClass: 'bg-rose-50 text-rose-700' });
+        } else if (q.type === 'choice') {
           if (q.options.length > 10) isSearchable = true;
           opts = q.options.map(o => ({ value: o, label: o, dot: 'bg-brand-500' }));
           if (q.detectAnomaly) {
@@ -2709,6 +2805,8 @@
       document.getElementById('subjThresholdVal').textContent = `${state.settings.subjThreshold.toFixed(2)} (${Math.round(state.settings.subjThreshold * 100)}%)`;
       document.getElementById('choiceThresholdRange').value = state.settings.choiceThreshold;
       document.getElementById('choiceThresholdVal').textContent = `${state.settings.choiceThreshold.toFixed(2)} (${Math.round(state.settings.choiceThreshold * 100)}%)`;
+      const contrastCb = document.getElementById('enhanceContrastCheckbox');
+      if (contrastCb) contrastCb.checked = state.settings.enhanceContrast !== false;
       document.getElementById('settingsModal').classList.remove('hidden');
     }
 
@@ -2723,6 +2821,8 @@
       if (modelSelectDD) state.settings.model = modelSelectDD.getValue();
       state.settings.subjThreshold = parseFloat(document.getElementById('subjThresholdRange').value);
       state.settings.choiceThreshold = parseFloat(document.getElementById('choiceThresholdRange').value);
+      const contrastCb = document.getElementById('enhanceContrastCheckbox');
+      if (contrastCb) state.settings.enhanceContrast = contrastCb.checked;
 
       const badge = document.getElementById('modeBadge');
       const isWorker = state.settings.apiEndpoint && state.settings.apiEndpoint !== 'https://api.typesafe.ai/v1/classify';
