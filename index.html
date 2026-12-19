@@ -1095,7 +1095,9 @@
             state.groupingMode = data.groupingMode;
           }
           if (data.settings) {
-            if (data.settings.model) state.settings.model = data.settings.model;
+            if (data.settings.model) {
+              state.settings.model = data.settings.model === 'jev-1.14' ? 'jev-1.16.0' : data.settings.model;
+            }
             if (typeof data.settings.subjThreshold === 'number') state.settings.subjThreshold = data.settings.subjThreshold;
             if (typeof data.settings.choiceThreshold === 'number') state.settings.choiceThreshold = data.settings.choiceThreshold;
           }
@@ -1611,11 +1613,44 @@
       return questionsObj;
     }
 
+    // ---- Helper: Resize oversized images (e.g. phone photos) to max 1280px for TypeSafe API ----
+    function prepareImageForApi(dataUrl, maxDim = 1280) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          const w = img.naturalWidth || img.width;
+          const h = img.naturalHeight || img.height;
+          if (w <= maxDim && h <= maxDim) {
+            const mimeMatch = dataUrl.match(/^data:image\/(png|jpe?g);base64,/i);
+            const format = mimeMatch ? (mimeMatch[1].toLowerCase() === 'jpg' ? 'jpeg' : mimeMatch[1].toLowerCase()) : 'png';
+            const base64Data = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+            resolve({ format, base64Data });
+            return;
+          }
+          const scale = maxDim / Math.max(w, h);
+          const nw = Math.round(w * scale);
+          const nh = Math.round(h * scale);
+          const canvas = document.createElement('canvas');
+          canvas.width = nw;
+          canvas.height = nh;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, nw, nh);
+          const resizedUrl = canvas.toDataURL('image/jpeg', 0.88);
+          resolve({ format: 'jpeg', base64Data: resizedUrl.split(',')[1] });
+        };
+        img.onerror = () => {
+          const mimeMatch = dataUrl.match(/^data:image\/(png|jpe?g);base64,/i);
+          const format = mimeMatch ? (mimeMatch[1].toLowerCase() === 'jpg' ? 'jpeg' : mimeMatch[1].toLowerCase()) : 'png';
+          const base64Data = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+          resolve({ format, base64Data });
+        };
+        img.src = dataUrl;
+      });
+    }
+
     // ---- Real API Call for One Page ----
     async function callJevApiForPage(file, pageNum, pageQs) {
-      const mimeMatch = file.dataUrl.match(/^data:image\/(png|jpe?g);base64,/i);
-      const format = mimeMatch ? (mimeMatch[1].toLowerCase() === 'jpg' ? 'jpeg' : mimeMatch[1].toLowerCase()) : 'png';
-      const base64Data = file.dataUrl.includes(',') ? file.dataUrl.split(',')[1] : file.dataUrl;
+      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1280);
       const assetKey = `survey_page_${pageNum}`;
       const payload = {
         model: state.settings.model,
