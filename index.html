@@ -978,10 +978,26 @@
             </div>
           `;
         } else if (q.type === 'phone') {
+          const cropMode = q.phoneCrop || 'full';
           configHtml = `
-            <div class="md:col-span-12 flex flex-wrap items-center gap-2 text-xs text-sky-800 bg-sky-50/70 border border-sky-200/80 rounded-xl px-3 py-2">
-              <i data-lucide="phone" class="w-3.5 h-3.5 text-sky-600 shrink-0"></i>
-              <span><strong>휴대전화 8자리 (010-XXXX-YYYY)</strong> 각 자리 숫자(0~9) + <code>미작성</code> 자동 추출 · 신뢰도 <strong>${Math.round(state.settings.choiceThreshold * 100)}%</strong> 미만 시 검수 필요</span>
+            <div class="md:col-span-12 space-y-2">
+              <div class="flex flex-wrap items-center gap-2 text-xs text-sky-800 bg-sky-50/70 border border-sky-200/80 rounded-xl px-3 py-2">
+                <i data-lucide="phone" class="w-3.5 h-3.5 text-sky-600 shrink-0"></i>
+                <span><strong>휴대전화 8자리 (010-XXXX-YYYY)</strong> 각 자리 숫자(0~9) + <code>미작성</code> 자동 추출 · 신뢰도 <strong>${Math.round(state.settings.choiceThreshold * 100)}%</strong> 미만 시 검수 필요</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-2 text-xs text-slate-600 px-1">
+                <span class="font-semibold text-slate-700">인식 영역 확대 크롭:</span>
+                ${[
+                  { id: 'full', label: '전체 페이지' },
+                  { id: 'top', label: '상단 (0~45%)' },
+                  { id: 'middle', label: '중앙 (28~72%)' },
+                  { id: 'bottom', label: '하단 (55~100%)' },
+                ].map(opt => `
+                  <button type="button" onclick="updateQuestionField(${idx}, 'phoneCrop', '${opt.id}')" class="px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors ${cropMode === opt.id ? 'bg-sky-600 text-white border-sky-600 shadow-sm' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}">
+                    ${opt.label}
+                  </button>
+                `).join('')}
+              </div>
             </div>
           `;
         } else {
@@ -1202,6 +1218,12 @@
         return;
       } else if (field === 'id') {
         state.questions[idx].id = value.trim() || `q${idx + 1}`;
+      } else if (field === 'phoneCrop') {
+        state.questions[idx].phoneCrop = value;
+        renderQuestions();
+        updatePayloadPreview();
+        saveMetaToLocal();
+        return;
       } else {
         state.questions[idx][field] = value;
       }
@@ -1816,29 +1838,34 @@
       return questionsObj;
     }
 
-    // ---- Helper: Resize oversized images (e.g. phone photos) to max 1280px for TypeSafe API ----
-    function prepareImageForApi(dataUrl, maxDim = 1280) {
+    // ---- Helper: Resize/crop images for TypeSafe API (max 1280px, optional vertical crop) ----
+    function prepareImageForApi(dataUrl, maxDim = 1280, cropMode = 'full') {
       return new Promise((resolve) => {
         const img = new Image();
         img.onload = () => {
           const w = img.naturalWidth || img.width;
           const h = img.naturalHeight || img.height;
-          if (w <= maxDim && h <= maxDim) {
+          let sy = 0, sh = h;
+          if (cropMode === 'top') { sy = 0; sh = Math.round(h * 0.45); }
+          else if (cropMode === 'middle') { sy = Math.round(h * 0.28); sh = Math.round(h * 0.44); }
+          else if (cropMode === 'bottom') { sy = Math.round(h * 0.55); sh = h - sy; }
+
+          if (cropMode === 'full' && w <= maxDim && h <= maxDim) {
             const mimeMatch = dataUrl.match(/^data:image\/(png|jpe?g);base64,/i);
             const format = mimeMatch ? (mimeMatch[1].toLowerCase() === 'jpg' ? 'jpeg' : mimeMatch[1].toLowerCase()) : 'png';
             const base64Data = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
             resolve({ format, base64Data });
             return;
           }
-          const scale = maxDim / Math.max(w, h);
+          const scale = Math.min(1.5, maxDim / Math.max(w, sh));
           const nw = Math.round(w * scale);
-          const nh = Math.round(h * scale);
+          const nh = Math.round(sh * scale);
           const canvas = document.createElement('canvas');
           canvas.width = nw;
           canvas.height = nh;
           const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0, nw, nh);
-          const resizedUrl = canvas.toDataURL('image/jpeg', 0.88);
+          ctx.drawImage(img, 0, sy, w, sh, 0, 0, nw, nh);
+          const resizedUrl = canvas.toDataURL('image/jpeg', 0.90);
           resolve({ format: 'jpeg', base64Data: resizedUrl.split(',')[1] });
         };
         img.onerror = () => {
@@ -1851,10 +1878,10 @@
       });
     }
 
-    // ---- Real API Call for One Page (with retry for transient errors) ----
-    async function callJevApiForPage(file, pageNum, pageQs, maxRetries = 2) {
-      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1280);
-      const assetKey = `survey_page_${pageNum}`;
+    // ---- Real API Call for One Page (with retry & optional phone crop split) ----
+    async function callJevApiSingle(file, pageNum, qsList, cropMode = 'full', maxRetries = 2) {
+      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1280, cropMode);
+      const assetKey = `survey_page_${pageNum}_${cropMode}`;
       const payload = {
         model: state.settings.model,
         state: `설문지 ${pageNum}페이지 이미지: ${assetKey}`,
@@ -1865,7 +1892,7 @@
             data_base64: base64Data,
           },
         },
-        questions: buildQuestionsPayloadForPage(pageNum, pageQs),
+        questions: buildQuestionsPayloadForPage(pageNum, qsList),
       };
 
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -1902,7 +1929,6 @@
           }
 
           const data = await res.json();
-          // Flexible response parsing (supports { answers: {...} }, { results: {...} }, or direct map)
           return data.answers || data.results || data;
         } catch (err) {
           if (!err.noRetry && attempt < maxRetries) {
@@ -1912,6 +1938,27 @@
           throw err;
         }
       }
+    }
+
+    async function callJevApiForPage(file, pageNum, pageQs, maxRetries = 2) {
+      const croppedPhoneQs = pageQs.filter(q => q.type === 'phone' && q.phoneCrop && q.phoneCrop !== 'full');
+      if (croppedPhoneQs.length === 0) {
+        return callJevApiSingle(file, pageNum, pageQs, 'full', maxRetries);
+      }
+
+      const regularQs = pageQs.filter(q => !(q.type === 'phone' && q.phoneCrop && q.phoneCrop !== 'full'));
+      const merged = {};
+      const tasks = [];
+
+      if (regularQs.length > 0) {
+        tasks.push(callJevApiSingle(file, pageNum, regularQs, 'full', maxRetries).then(res => Object.assign(merged, res)));
+      }
+      croppedPhoneQs.forEach(pq => {
+        tasks.push(callJevApiSingle(file, pageNum, [pq], pq.phoneCrop, maxRetries).then(res => Object.assign(merged, res)));
+      });
+
+      await Promise.all(tasks);
+      return merged;
     }
 
     let batchAborted = false;
