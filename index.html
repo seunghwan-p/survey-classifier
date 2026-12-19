@@ -916,6 +916,13 @@
               <span><strong>Choice 1~100</strong> 보기(100개) + <code>미작성</code>, <code>판독불가</code> 자동 포함 · 신뢰도 <strong>${Math.round(state.settings.choiceThreshold * 100)}%</strong> 미만 시 검수 필요</span>
             </div>
           `;
+        } else if (q.type === 'phone') {
+          configHtml = `
+            <div class="md:col-span-12 flex flex-wrap items-center gap-2 text-xs text-sky-800 bg-sky-50/70 border border-sky-200/80 rounded-xl px-3 py-2">
+              <i data-lucide="phone" class="w-3.5 h-3.5 text-sky-600 shrink-0"></i>
+              <span><strong>휴대전화 8자리 (010-XXXX-YYYY)</strong> 각 자리 숫자(0~9) + <code>미작성</code> 자동 추출 · 신뢰도 <strong>${Math.round(state.settings.choiceThreshold * 100)}%</strong> 미만 시 검수 필요</span>
+            </div>
+          `;
         } else {
           configHtml = `
             <div class="md:col-span-12">
@@ -975,6 +982,15 @@
           icon: 'hash',
           iconClass: 'text-violet-600',
           desc: '손글씨 나이 1~100 추출',
+        },
+        {
+          value: 'phone',
+          label: 'Phone (휴대전화)',
+          badge: '번호',
+          badgeClass: 'bg-sky-50 text-sky-700',
+          icon: 'phone',
+          iconClass: 'text-sky-600',
+          desc: '010-XXXX-YYYY 손글씨 추출',
         },
         {
           value: 'noul',
@@ -1197,6 +1213,12 @@
               type: 'choice',
               instructions: `[${p}p] ${q.title} 칸에 적힌 손글씨 숫자는 몇 살입니까?`,
               criteria: { '1': '1', '2': '2', '...': '(1~100 전체)', '100': '100', '미작성': '미작성', '판독불가': '판독불가' },
+            };
+          } else if (q.type === 'phone') {
+            questionsObj[`${q.id}__d1..d8`] = {
+              type: 'choice (x8자리)',
+              instructions: `[${p}p] ${q.title} 칸(010-XXXX-YYYY) 각 자리 숫자(0~9) 추출`,
+              criteria: { '0': '0', '...': '(0~9)', '9': '9', '미작성': '미작성', '판독불가': '판독불가' },
             };
           } else {
             questionsObj[q.id] = {
@@ -1603,6 +1625,25 @@
             instructions: `[${pageNum}p] ${q.title} 칸에 적힌 손글씨 숫자는 몇 살입니까?`,
             criteria: optionsArrayToDict([...AGE_OPTIONS, '미작성', '판독불가']),
           };
+        } else if (q.type === 'phone') {
+          const digitCrit = optionsArrayToDict(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '미작성', '판독불가']);
+          const digitPrompts = [
+            '가운데 4자리 중 1번째 숫자 (010-X___-____의 X)',
+            '가운데 4자리 중 2번째 숫자 (010-_X__-____의 X)',
+            '가운데 4자리 중 3번째 숫자 (010-__X_-____의 X)',
+            '가운데 4자리 중 4번째 숫자 (010-___X-____의 X)',
+            '마지막 4자리 중 1번째 숫자 (010-____-X___의 X)',
+            '마지막 4자리 중 2번째 숫자 (010-____-_X__의 X)',
+            '마지막 4자리 중 3번째 숫자 (010-____-__X_의 X)',
+            '마지막 4자리 중 4번째 숫자 (010-____-___X의 X)',
+          ];
+          digitPrompts.forEach((desc, dIdx) => {
+            questionsObj[`${q.id}__d${dIdx + 1}`] = {
+              type: 'choice',
+              instructions: `[${pageNum}p] 휴대전화 번호 칸에 적힌 손글씨 번호(010-XXXX-YYYY)에서 ${desc}는 몇입니까?`,
+              criteria: digitCrit,
+            };
+          });
         } else {
           questionsObj[q.id] = {
             type: 'noul',
@@ -1742,6 +1783,42 @@
             try {
               const apiResult = await callJevApiForPage(file, pNum, pageQs);
               pageQs.forEach(q => {
+                if (q.type === 'phone') {
+                  const digits = [];
+                  let minConf = 1;
+                  let blankCount = 0;
+                  let hasUnknown = false;
+                  for (let d = 1; d <= 8; d++) {
+                    const rawD = apiResult[`${q.id}__d${d}`];
+                    let dv = '판독불가';
+                    let dc = 0;
+                    if (rawD && typeof rawD === 'object') {
+                      dv = String(rawD.choice ?? rawD.value ?? rawD.answer ?? '판독불가');
+                      dc = Number(rawD.confidence ?? rawD.score ?? 0);
+                    } else if (rawD !== undefined && rawD !== null) {
+                      dv = String(rawD);
+                      dc = 1;
+                    }
+                    if (!isNaN(dc)) minConf = Math.min(minConf, dc);
+                    if (dv === '미작성') {
+                      blankCount++;
+                      digits.push('?');
+                    } else if (/^\d$/.test(dv)) {
+                      digits.push(dv);
+                    } else {
+                      hasUnknown = true;
+                      digits.push('?');
+                    }
+                  }
+                  let phoneVal = `010-${digits.slice(0, 4).join('')}-${digits.slice(4, 8).join('')}`;
+                  if (blankCount >= 6) {
+                    phoneVal = '미작성';
+                  } else if (hasUnknown || blankCount > 0 || minConf < state.settings.choiceThreshold) {
+                    hasReviewIssue = true;
+                  }
+                  answers[q.id] = { value: phoneVal, confidence: isNaN(minConf) ? 0 : minConf, page: pNum };
+                  return;
+                }
                 const raw = apiResult[q.id];
                 let val = '판독불가';
                 let conf = 0;
@@ -1788,6 +1865,8 @@
                 : +(0.88 + Math.random() * 0.11).toFixed(2);
               answers[q.id] = { value: val, confidence: conf, page: q.page };
               if (conf < state.settings.choiceThreshold) hasReviewIssue = true;
+            } else if (q.type === 'phone') {
+              answers[q.id] = { value: '010-1234-5678', confidence: 0.92, page: q.page };
             } else if (q.type === 'choice') {
               const val = sampleMeta && sampleMeta[q.id]
                 ? sampleMeta[q.id]
@@ -2147,6 +2226,20 @@
             { value: '미작성', label: '미작성', dot: 'bg-rose-500' },
             { value: '판독불가', label: '판독불가', dot: 'bg-amber-500' },
           ];
+        } else if (q.type === 'phone') {
+          const inputEl = document.createElement('input');
+          inputEl.type = 'text';
+          inputEl.value = ans.value || '';
+          inputEl.placeholder = '010-0000-0000 또는 미작성';
+          inputEl.className = 'w-full px-3 py-2 text-sm font-mono font-medium border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600';
+          inputEl.oninput = (e) => {
+            if (!r.answers[q.id]) r.answers[q.id] = { value: e.target.value, confidence: 1 };
+            else r.answers[q.id].value = e.target.value;
+          };
+          const box = document.getElementById(`reviewQDD_${q.id}`);
+          box.innerHTML = '';
+          box.appendChild(inputEl);
+          return;
         } else {
           opts = [
             { value: '없음', label: '없음', dot: 'bg-slate-400' },
