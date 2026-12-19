@@ -12,6 +12,13 @@
   <script src="https://unpkg.com/lucide@latest"></script>
   <!-- SheetJS for Excel (.xlsx) Export -->
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <!-- PDF.js for Bulk Multi-page PDF Splitting -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script>
+    if (window.pdfjsLib) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+  </script>
   <script>
     tailwind.config = {
       theme: {
@@ -245,12 +252,19 @@
 
       <!-- Dropzone -->
       <div id="dropzone" class="relative border-2 border-dashed border-slate-300 bg-white rounded-2xl p-8 sm:p-10 text-center hover:border-brand-500 hover:bg-brand-50/30 transition-all cursor-pointer group">
-        <input type="file" id="fileInput" multiple accept="image/png,image/jpeg,image/jpg" class="hidden" onchange="handleFileSelect(event)" />
+        <input type="file" id="fileInput" multiple accept="image/png,image/jpeg,image/jpg,application/pdf,.pdf" class="hidden" onchange="handleFileSelect(event)" />
         <div class="mx-auto w-14 h-14 rounded-2xl bg-slate-100 group-hover:bg-brand-100 text-slate-500 group-hover:text-brand-600 flex items-center justify-center transition-colors mb-3">
           <i data-lucide="upload-cloud" class="w-7 h-7"></i>
         </div>
-        <h3 class="text-base font-bold text-slate-900">스캔된 설문지 이미지(PNG/JPG)를 드래그하거나 클릭하세요</h3>
-        <p class="text-xs text-slate-500 mt-1">여러 응답자의 모든 페이지를 한 번에 선택해 올릴 수 있습니다.</p>
+        <h3 class="text-base font-bold text-slate-900">스캔된 설문지 이미지(PNG/JPG) 또는 일괄 스캔 PDF를 드래그하거나 클릭하세요</h3>
+        <p class="text-xs text-slate-500 mt-1">여러 이미지 또는 수백 명치가 합쳐진 PDF 1개도 브라우저에서 자동으로 페이지별 분할·그룹핑합니다.</p>
+      </div>
+      <div id="pdfProgressBanner" class="hidden bg-sky-50 border border-sky-200 rounded-xl p-4 flex items-center justify-between gap-4">
+        <div class="flex items-center gap-2.5">
+          <i data-lucide="loader-2" class="w-4 h-4 text-sky-600 animate-spin shrink-0"></i>
+          <span id="pdfProgressText" class="text-xs font-semibold text-sky-900">PDF 페이지를 이미지로 변환 중...</span>
+        </div>
+        <span id="pdfProgressPct" class="text-xs font-bold text-sky-700 shrink-0">0%</span>
       </div>
 
       <!-- Grouped Respondents List -->
@@ -287,7 +301,10 @@
       </div>
 
       <!-- Execute Bar -->
-      <div class="flex justify-end">
+      <div class="flex justify-end gap-2">
+        <button onclick="abortBatchClassification()" id="abortClassifyBtn" class="hidden inline-flex items-center justify-center gap-1.5 px-4 py-3 text-sm font-bold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl hover:bg-rose-100 transition-colors">
+          <span>중단 (여기까지 저장)</span>
+        </button>
         <button onclick="startBatchClassification()" id="startClassifyBtn" class="inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-bold text-white bg-brand-600 rounded-xl hover:bg-brand-700 disabled:bg-slate-300 disabled:cursor-not-allowed transition-colors shadow-sm" disabled>
           <i data-lucide="play" class="w-4 h-4 fill-current"></i>
           <span>Jev AI 일괄 분류 실행</span>
@@ -1310,32 +1327,106 @@
       e.target.value = '';
     }
 
-    function handleIncomingFiles(fileList) {
-      const valid = fileList.filter(f => ['image/png', 'image/jpeg', 'image/jpg'].includes(f.type));
-      if (!valid.length) {
-        showToast('PNG 또는 JPG 이미지 파일만 업로드할 수 있습니다.', 'warning');
+    async function handleIncomingFiles(fileList) {
+      const imgFiles = fileList.filter(f => ['image/png', 'image/jpeg', 'image/jpg'].includes(f.type));
+      const pdfFiles = fileList.filter(f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
+
+      if (!imgFiles.length && !pdfFiles.length) {
+        showToast('PNG, JPG 이미지 또는 PDF 파일만 업로드할 수 있습니다.', 'warning');
         return;
       }
-      let loaded = 0;
-      valid.forEach(file => {
-        const reader = new FileReader();
-        reader.onload = ev => {
-          state.files.push({
-            id: 'f_' + Math.random().toString(36).slice(2, 9),
-            name: file.name,
-            size: formatBytes(file.size),
-            dataUrl: ev.target.result,
-            rotation: 0,
-            isSample: false,
+
+      if (imgFiles.length) {
+        await new Promise((resolve) => {
+          let loaded = 0;
+          imgFiles.forEach(file => {
+            const reader = new FileReader();
+            reader.onload = ev => {
+              state.files.push({
+                id: 'f_' + Math.random().toString(36).slice(2, 9),
+                name: file.name,
+                size: formatBytes(file.size),
+                dataUrl: ev.target.result,
+                rotation: 0,
+                isSample: false,
+              });
+              loaded++;
+              if (loaded === imgFiles.length) resolve();
+            };
+            reader.readAsDataURL(file);
           });
-          loaded++;
-          if (loaded === valid.length) {
-            regroupFiles();
-            showToast(`${valid.length}장의 이미지가 그룹핑되었습니다.`, 'success');
+        });
+      }
+
+      if (pdfFiles.length) {
+        if (!window.pdfjsLib) {
+          showToast('PDF 라이브러리가 아직 로드되지 않았습니다. 잠시 후 다시 시도하세요.', 'error');
+          return;
+        }
+        if (state.groupingMode === 'filename' && !imgFiles.length && state.files.length === 0) {
+          setGroupingMode('fixed');
+          showToast(`PDF 일괄 업로드를 감지해 '고정 ${state.totalPages}페이지 분할' 모드로 자동 전환했습니다.`, 'info');
+        }
+        const banner = document.getElementById('pdfProgressBanner');
+        const pText = document.getElementById('pdfProgressText');
+        const pPct = document.getElementById('pdfProgressPct');
+        banner.classList.remove('hidden');
+
+        let totalPdfPages = 0;
+        for (const pdfFile of pdfFiles) {
+          const baseName = pdfFile.name.replace(/\.pdf$/i, '');
+          const arrayBuffer = await pdfFile.arrayBuffer();
+          const pdfDoc = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+          const numPages = pdfDoc.numPages;
+
+          for (let p = 1; p <= numPages; p++) {
+            const page = await pdfDoc.getPage(p);
+            const rawVp = page.getViewport({ scale: 1 });
+            const maxDim = Math.max(rawVp.width, rawVp.height);
+            const scale = Math.min(2.0, 1280 / maxDim);
+            const vp = page.getViewport({ scale });
+
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.round(vp.width);
+            canvas.height = Math.round(vp.height);
+            const ctx = canvas.getContext('2d', { alpha: false });
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            await page.render({ canvasContext: ctx, viewport: vp }).promise;
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.84);
+            const approxBytes = Math.round((dataUrl.length * 3) / 4);
+
+            state.files.push({
+              id: 'f_' + Math.random().toString(36).slice(2, 9),
+              name: `${baseName}_p${String(p).padStart(4, '0')}.jpg`,
+              size: formatBytes(approxBytes),
+              dataUrl,
+              rotation: 0,
+              isSample: false,
+            });
+
+            page.cleanup();
+            canvas.width = 0;
+            canvas.height = 0;
+            totalPdfPages++;
+
+            const pct = Math.round((p / numPages) * 100);
+            pText.textContent = `${pdfFile.name} 변환 중... (${p} / ${numPages}페이지)`;
+            pPct.textContent = `${pct}%`;
+
+            if (p % 10 === 0) await new Promise(r => setTimeout(r, 0));
           }
-        };
-        reader.readAsDataURL(file);
-      });
+          await pdfDoc.destroy();
+        }
+        banner.classList.add('hidden');
+        regroupFiles();
+        showToast(`PDF ${totalPdfPages}페이지를 ${state.groups.length}개 세트로 자동 분할했습니다.`, 'success');
+        return;
+      }
+
+      regroupFiles();
+      showToast(`${imgFiles.length}장의 이미지가 그룹핑되었습니다.`, 'success');
     }
 
     function parseFilename(name) {
@@ -1689,8 +1780,8 @@
       });
     }
 
-    // ---- Real API Call for One Page ----
-    async function callJevApiForPage(file, pageNum, pageQs) {
+    // ---- Real API Call for One Page (with retry for transient errors) ----
+    async function callJevApiForPage(file, pageNum, pageQs, maxRetries = 2) {
       const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1280);
       const assetKey = `survey_page_${pageNum}`;
       const payload = {
@@ -1706,32 +1797,55 @@
         questions: buildQuestionsPayloadForPage(pageNum, pageQs),
       };
 
-      const res = await fetch(state.settings.apiEndpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'TypeSafe-Danger-Zone-Images': 'true',
-          ...(state.settings.apiKey && state.settings.apiKey.trim()
-            ? { 'Authorization': `Bearer ${state.settings.apiKey.trim()}` }
-            : {}),
-        },
-        body: JSON.stringify(payload),
-      });
+      for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        try {
+          const res = await fetch(state.settings.apiEndpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'TypeSafe-Danger-Zone-Images': 'true',
+              ...(state.settings.apiKey && state.settings.apiKey.trim()
+                ? { 'Authorization': `Bearer ${state.settings.apiKey.trim()}` }
+                : {}),
+            },
+            body: JSON.stringify(payload),
+          });
 
-      if (!res.ok) {
-        const errText = await res.text().catch(() => '');
-        throw new Error(`HTTP ${res.status} ${res.statusText}${errText ? ' - ' + errText.slice(0, 120) : ''}`);
+          if (!res.ok) {
+            const errText = await res.text().catch(() => '');
+            if ((res.status === 429 || res.status >= 500) && attempt < maxRetries) {
+              await new Promise(r => setTimeout(r, 1000 * (attempt + 1)));
+              continue;
+            }
+            throw new Error(`HTTP ${res.status} ${res.statusText}${errText ? ' - ' + errText.slice(0, 120) : ''}`);
+          }
+
+          const data = await res.json();
+          // Flexible response parsing (supports { answers: {...} }, { results: {...} }, or direct map)
+          return data.answers || data.results || data;
+        } catch (err) {
+          if (attempt < maxRetries) {
+            await new Promise(r => setTimeout(r, 1000 * (attempt + 1)));
+            continue;
+          }
+          throw err;
+        }
       }
+    }
 
-      const data = await res.json();
-      // Flexible response parsing (supports { answers: {...} }, { results: {...} }, or direct map)
-      return data.answers || data.results || data;
+    let batchAborted = false;
+    function abortBatchClassification() {
+      batchAborted = true;
+      const abortBtn = document.getElementById('abortClassifyBtn');
+      if (abortBtn) abortBtn.disabled = true;
+      showToast('현재 응답자 처리 후 중단합니다...', 'warning');
     }
 
     // ---- Batch Classification ----
     async function startBatchClassification() {
       if (!state.groups.length) return;
       const btn = document.getElementById('startClassifyBtn');
+      const abortBtn = document.getElementById('abortClassifyBtn');
       const panel = document.getElementById('processingPanel');
       const bar = document.getElementById('processingBar');
       const statusText = document.getElementById('processingStatusText');
@@ -1741,7 +1855,12 @@
       const isWorkerProxy = Boolean(endpoint && endpoint !== 'https://api.typesafe.ai/v1/classify');
       const useRealApi = Boolean((state.settings.apiKey && state.settings.apiKey.trim()) || isWorkerProxy);
 
+      batchAborted = false;
       btn.disabled = true;
+      if (abortBtn) {
+        abortBtn.disabled = false;
+        abortBtn.classList.remove('hidden');
+      }
       panel.classList.remove('hidden');
       state.results = [];
 
@@ -1750,10 +1869,11 @@
       let firstErrorMsg = '';
 
       for (let i = 0; i < total; i++) {
+        if (batchAborted) break;
         const g = state.groups[i];
         const pct = Math.round(((i + 1) / total) * 100);
         statusText.textContent = useRealApi
-          ? `(${i + 1}/${total}) [실제 API] 응답자 ${g.respondentId} (${g.pages.length}장) 호출 중...`
+          ? `(${i + 1}/${total}) [실제 API] 응답자 ${g.respondentId} (${g.pages.length}장) 병렬 호출 중...`
           : `(${i + 1}/${total}) [데모] 응답자 ${g.respondentId} (${g.pages.length}장) 시뮬레이션 중...`;
         bar.style.width = `${pct}%`;
         pctText.textContent = `${pct}%`;
@@ -1769,86 +1889,90 @@
         let hasReviewIssue = false;
 
         if (useRealApi) {
-          // Group questions by page and call real Jev API once per page
+          // Group questions by page and process up to 4 pages concurrently per respondent
           const uniquePages = [...new Set(state.questions.map(q => q.page))];
-          for (const pNum of uniquePages) {
-            const pageQs = state.questions.filter(q => q.page === pNum);
-            const file = pagesMap[pNum];
-            if (!file) {
-              pageQs.forEach(q => {
-                answers[q.id] = { value: '페이지 누락', confidence: 0, page: pNum };
-              });
-              continue;
-            }
-            try {
-              const apiResult = await callJevApiForPage(file, pNum, pageQs);
-              pageQs.forEach(q => {
-                if (q.type === 'phone') {
-                  const digits = [];
-                  let minConf = 1;
-                  let blankCount = 0;
-                  let hasUnknown = false;
-                  for (let d = 1; d <= 8; d++) {
-                    const rawD = apiResult[`${q.id}__d${d}`];
-                    let dv = '판독불가';
-                    let dc = 0;
-                    if (rawD && typeof rawD === 'object') {
-                      dv = String(rawD.choice ?? rawD.value ?? rawD.answer ?? '판독불가');
-                      dc = Number(rawD.confidence ?? rawD.score ?? 0);
-                    } else if (rawD !== undefined && rawD !== null) {
-                      dv = String(rawD);
-                      dc = 1;
+          const CONCURRENCY = 4;
+          for (let c = 0; c < uniquePages.length; c += CONCURRENCY) {
+            const chunk = uniquePages.slice(c, c + CONCURRENCY);
+            await Promise.all(chunk.map(async (pNum) => {
+              const pageQs = state.questions.filter(q => q.page === pNum);
+              const file = pagesMap[pNum];
+              if (!file) {
+                pageQs.forEach(q => {
+                  answers[q.id] = { value: '페이지 누락', confidence: 0, page: pNum };
+                });
+                return;
+              }
+              try {
+                const apiResult = await callJevApiForPage(file, pNum, pageQs);
+                pageQs.forEach(q => {
+                  if (q.type === 'phone') {
+                    const digits = [];
+                    let minConf = 1;
+                    let blankCount = 0;
+                    let hasUnknown = false;
+                    for (let d = 1; d <= 8; d++) {
+                      const rawD = apiResult[`${q.id}__d${d}`];
+                      let dv = '판독불가';
+                      let dc = 0;
+                      if (rawD && typeof rawD === 'object') {
+                        dv = String(rawD.choice ?? rawD.value ?? rawD.answer ?? '판독불가');
+                        dc = Number(rawD.confidence ?? rawD.score ?? 0);
+                      } else if (rawD !== undefined && rawD !== null) {
+                        dv = String(rawD);
+                        dc = 1;
+                      }
+                      if (!isNaN(dc)) minConf = Math.min(minConf, dc);
+                      if (dv === '미작성') {
+                        blankCount++;
+                        digits.push('?');
+                      } else if (/^\d$/.test(dv)) {
+                        digits.push(dv);
+                      } else {
+                        hasUnknown = true;
+                        digits.push('?');
+                      }
                     }
-                    if (!isNaN(dc)) minConf = Math.min(minConf, dc);
-                    if (dv === '미작성') {
-                      blankCount++;
-                      digits.push('?');
-                    } else if (/^\d$/.test(dv)) {
-                      digits.push(dv);
-                    } else {
-                      hasUnknown = true;
-                      digits.push('?');
+                    let phoneVal = `010-${digits.slice(0, 4).join('')}-${digits.slice(4, 8).join('')}`;
+                    if (blankCount >= 6) {
+                      phoneVal = '미작성';
+                    } else if (hasUnknown || blankCount > 0 || minConf < state.settings.choiceThreshold) {
+                      hasReviewIssue = true;
+                    }
+                    answers[q.id] = { value: phoneVal, confidence: isNaN(minConf) ? 0 : minConf, page: pNum };
+                    return;
+                  }
+                  const raw = apiResult[q.id];
+                  let val = '판독불가';
+                  let conf = 0;
+                  if (raw && typeof raw === 'object') {
+                    val = raw.choice ?? raw.value ?? raw.answer ?? raw.label ?? (raw.noul !== undefined ? (raw.noul >= state.settings.subjThreshold ? '확인 필요' : '없음') : (raw.probability !== undefined ? (raw.probability >= state.settings.subjThreshold ? '확인 필요' : '없음') : '판독불가'));
+                    conf = Number(raw.confidence ?? raw.score ?? raw.noul ?? raw.probability ?? 0);
+                  } else if (raw !== undefined && raw !== null) {
+                    val = String(raw);
+                    conf = 1;
+                  }
+                  if (q.type === 'noul' && (raw?.noul !== undefined || raw?.probability !== undefined || typeof raw?.score === 'number')) {
+                    const prob = Number(raw.noul ?? raw.probability ?? raw.score ?? conf);
+                    conf = prob;
+                    val = prob >= state.settings.subjThreshold ? '확인 필요' : '없음';
+                    if (val === '확인 필요') hasReviewIssue = true;
+                  } else {
+                    if (conf < state.settings.choiceThreshold || val === '미체크' || val === '중복체크' || val === '판독불가') {
+                      hasReviewIssue = true;
                     }
                   }
-                  let phoneVal = `010-${digits.slice(0, 4).join('')}-${digits.slice(4, 8).join('')}`;
-                  if (blankCount >= 6) {
-                    phoneVal = '미작성';
-                  } else if (hasUnknown || blankCount > 0 || minConf < state.settings.choiceThreshold) {
-                    hasReviewIssue = true;
-                  }
-                  answers[q.id] = { value: phoneVal, confidence: isNaN(minConf) ? 0 : minConf, page: pNum };
-                  return;
-                }
-                const raw = apiResult[q.id];
-                let val = '판독불가';
-                let conf = 0;
-                if (raw && typeof raw === 'object') {
-                  val = raw.choice ?? raw.value ?? raw.answer ?? raw.label ?? (raw.noul !== undefined ? (raw.noul >= state.settings.subjThreshold ? '확인 필요' : '없음') : (raw.probability !== undefined ? (raw.probability >= state.settings.subjThreshold ? '확인 필요' : '없음') : '판독불가'));
-                  conf = Number(raw.confidence ?? raw.score ?? raw.noul ?? raw.probability ?? 0);
-                } else if (raw !== undefined && raw !== null) {
-                  val = String(raw);
-                  conf = 1;
-                }
-                if (q.type === 'noul' && (raw?.noul !== undefined || raw?.probability !== undefined || typeof raw?.score === 'number')) {
-                  const prob = Number(raw.noul ?? raw.probability ?? raw.score ?? conf);
-                  conf = prob;
-                  val = prob >= state.settings.subjThreshold ? '확인 필요' : '없음';
-                  if (val === '확인 필요') hasReviewIssue = true;
-                } else {
-                  if (conf < state.settings.choiceThreshold || val === '미체크' || val === '중복체크' || val === '판독불가') {
-                    hasReviewIssue = true;
-                  }
-                }
-                answers[q.id] = { value: String(val), confidence: isNaN(conf) ? 0 : conf, page: pNum };
-              });
-            } catch (err) {
-              apiErrorCount++;
-              if (!firstErrorMsg) firstErrorMsg = err.message;
-              hasReviewIssue = true;
-              pageQs.forEach(q => {
-                answers[q.id] = { value: 'API 오류', confidence: 0, page: pNum };
-              });
-            }
+                  answers[q.id] = { value: String(val), confidence: isNaN(conf) ? 0 : conf, page: pNum };
+                });
+              } catch (err) {
+                apiErrorCount++;
+                if (!firstErrorMsg) firstErrorMsg = err.message;
+                hasReviewIssue = true;
+                pageQs.forEach(q => {
+                  answers[q.id] = { value: 'API 오류', confidence: 0, page: pNum };
+                });
+              }
+            }));
           }
         } else {
           // Demo simulation mode
@@ -1903,7 +2027,10 @@
         });
       }
 
-      if (apiErrorCount > 0) {
+      if (batchAborted) {
+        statusText.textContent = `중단됨: ${state.results.length}명의 결과를 대시보드로 불러옵니다.`;
+        showToast(`중단됨: ${state.results.length}명까지의 분류 결과를 저장했습니다.`, 'warning');
+      } else if (apiErrorCount > 0) {
         statusText.textContent = `일부 API 호출 오류(${apiErrorCount}건)가 발생했습니다.`;
         showToast(`API 호출 오류: ${firstErrorMsg}`, 'error');
       } else {
@@ -1913,6 +2040,7 @@
 
       setTimeout(() => {
         panel.classList.add('hidden');
+        if (abortBtn) abortBtn.classList.add('hidden');
         bar.style.width = '0%';
         btn.disabled = false;
         switchTab(3);
