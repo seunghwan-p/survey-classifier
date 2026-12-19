@@ -10,7 +10,7 @@ export default {
     const corsHeaders = {
       "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
       "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization, TypeSafe-Danger-Zone-Images",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization, TypeSafe-Danger-Zone-Images, X-Access-Pin",
     };
 
     // 브라우저의 OPTIONS 프리플라이트 요청 허용 (405 방지)
@@ -20,6 +20,17 @@ export default {
 
     if (request.method !== "POST") {
       return new Response("Method Not Allowed", { status: 405, headers: corsHeaders });
+    }
+
+    // 접속 비밀번호(ACCESS_PIN) 시크릿이 설정되어 있으면 헤더 검증
+    if (env.ACCESS_PIN) {
+      const pin = request.headers.get("X-Access-Pin") || "";
+      if (pin !== env.ACCESS_PIN) {
+        return new Response(JSON.stringify({ error: "Unauthorized: Invalid access PIN" }), {
+          status: 401,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
     }
 
     const body = await request.text();

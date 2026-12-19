@@ -416,6 +416,12 @@
 
       <div class="p-5 space-y-5">
         <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1.5">접속 비밀번호 (Worker 인증)</label>
+          <input type="password" id="accessPinInput" placeholder="Worker ACCESS_PIN 시크릿 설정 시 입력" class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 font-mono" />
+          <p class="text-[11px] text-slate-400 mt-1">한 번 입력해 두면 이 브라우저에 자동 저장됩니다.</p>
+        </div>
+
+        <div>
           <label class="block text-xs font-semibold text-slate-700 mb-1.5">TypeSafe AI (Jev) API 키</label>
           <input type="password" id="apiKeyInput" placeholder="Worker 시크릿 사용 시 비워두셔도 됩니다" class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 font-mono" />
         </div>
@@ -802,6 +808,7 @@
       groupingMode: 'filename', // 'filename' | 'fixed'
       settings: {
         apiKey: '',
+        accessPin: '',
         apiEndpoint: 'https://survey-classifier.hseung0131.workers.dev',
         model: 'jev-1.16.0',
         subjThreshold: 0.30,
@@ -1823,6 +1830,9 @@
             headers: {
               'Content-Type': 'application/json',
               'TypeSafe-Danger-Zone-Images': 'true',
+              ...(state.settings.accessPin && state.settings.accessPin.trim()
+                ? { 'X-Access-Pin': state.settings.accessPin.trim() }
+                : {}),
               ...(state.settings.apiKey && state.settings.apiKey.trim()
                 ? { 'Authorization': `Bearer ${state.settings.apiKey.trim()}` }
                 : {}),
@@ -1832,18 +1842,25 @@
 
           if (!res.ok) {
             const errText = await res.text().catch(() => '');
+            if (res.status === 401) {
+              const authErr = new Error('접속 비밀번호가 올바르지 않습니다 (HTTP 401). 우측 상단 설정에서 비밀번호를 확인해 주세요.');
+              authErr.noRetry = true;
+              throw authErr;
+            }
             if ((res.status === 429 || res.status >= 500) && attempt < maxRetries) {
               await new Promise(r => setTimeout(r, 1000 * (attempt + 1)));
               continue;
             }
-            throw new Error(`HTTP ${res.status} ${res.statusText}${errText ? ' - ' + errText.slice(0, 120) : ''}`);
+            const httpErr = new Error(`HTTP ${res.status} ${res.statusText}${errText ? ' - ' + errText.slice(0, 120) : ''}`);
+            if (res.status >= 400 && res.status < 500 && res.status !== 429) httpErr.noRetry = true;
+            throw httpErr;
           }
 
           const data = await res.json();
           // Flexible response parsing (supports { answers: {...} }, { results: {...} }, or direct map)
           return data.answers || data.results || data;
         } catch (err) {
-          if (attempt < maxRetries) {
+          if (!err.noRetry && attempt < maxRetries) {
             await new Promise(r => setTimeout(r, 1000 * (attempt + 1)));
             continue;
           }
@@ -2483,6 +2500,7 @@
 
     // ---- Settings Modal ----
     function openSettingsModal() {
+      document.getElementById('accessPinInput').value = state.settings.accessPin || '';
       document.getElementById('apiKeyInput').value = state.settings.apiKey;
       document.getElementById('apiEndpointInput').value = state.settings.apiEndpoint;
       modelSelectDD = createCustomDropdown({
@@ -2521,6 +2539,7 @@
     }
 
     function saveSettings() {
+      state.settings.accessPin = document.getElementById('accessPinInput').value.trim();
       state.settings.apiKey = document.getElementById('apiKeyInput').value.trim();
       state.settings.apiEndpoint = document.getElementById('apiEndpointInput').value.trim() || 'https://api.typesafe.ai/v1/classify';
       if (modelSelectDD) state.settings.model = modelSelectDD.getValue();
