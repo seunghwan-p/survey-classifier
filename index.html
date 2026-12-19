@@ -1613,11 +1613,19 @@
 
     // ---- Real API Call for One Page ----
     async function callJevApiForPage(file, pageNum, pageQs) {
+      const mimeMatch = file.dataUrl.match(/^data:image\/(png|jpe?g);base64,/i);
+      const format = mimeMatch ? (mimeMatch[1].toLowerCase() === 'jpg' ? 'jpeg' : mimeMatch[1].toLowerCase()) : 'png';
       const base64Data = file.dataUrl.includes(',') ? file.dataUrl.split(',')[1] : file.dataUrl;
+      const assetKey = `survey_page_${pageNum}`;
       const payload = {
         model: state.settings.model,
-        state: {
-          image: base64Data,
+        state: `설문지 ${pageNum}페이지 이미지: ${assetKey}`,
+        assets: {
+          [assetKey]: {
+            type: 'image',
+            format,
+            data_base64: base64Data,
+          },
         },
         questions: buildQuestionsPayloadForPage(pageNum, pageQs),
       };
@@ -1626,6 +1634,7 @@
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'TypeSafe-Danger-Zone-Images': 'true',
           ...(state.settings.apiKey && state.settings.apiKey.trim()
             ? { 'Authorization': `Bearer ${state.settings.apiKey.trim()}` }
             : {}),

@@ -5,7 +5,7 @@ export default {
     const corsHeaders = {
       "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
       "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization, TypeSafe-Danger-Zone-Images",
     };
 
     // 브라우저의 OPTIONS 프리플라이트 요청 허용 (405 방지)
@@ -25,6 +25,7 @@ export default {
         headers: {
           "Content-Type": "application/json",
           "Authorization": `Bearer ${env.TYPESAFE_API_KEY}`,
+          "TypeSafe-Danger-Zone-Images": "true",
         },
         body,
       });
