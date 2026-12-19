@@ -890,6 +890,7 @@
       renderQuestions();
       renderGroupingModeDropdown();
       regroupFiles();
+      saveMetaToLocal();
     }
 
     function renderQuestions() {
@@ -1139,6 +1140,7 @@
           renderQuestions();
           renderGroupingModeDropdown();
           regroupFiles();
+          saveMetaToLocal();
           showToast(`템플릿(${state.questions.length}개 문항, ${state.totalPages}페이지)을 불러왔습니다.`, 'success');
         } catch (err) {
           showToast(`템플릿 불러오기 실패: ${err.message}`, 'error');
@@ -1153,6 +1155,7 @@
         const opts = expandOptionRanges(value);
         state.questions[idx].options = opts.length ? opts : ['보기1', '보기2'];
         renderQuestions();
+        saveMetaToLocal();
         return;
       } else if (field === 'id') {
         state.questions[idx].id = value.trim() || `q${idx + 1}`;
@@ -1160,6 +1163,7 @@
         state.questions[idx][field] = value;
       }
       updatePayloadPreview();
+      saveMetaToLocal();
     }
 
     function updateQuestionType(idx, newType) {
@@ -1173,6 +1177,7 @@
         q.prompt = '주관식 답변 칸에 손글씨가 작성되어 있습니까?';
       }
       renderQuestions();
+      saveMetaToLocal();
     }
 
     function addQuestion() {
@@ -1186,6 +1191,7 @@
         detectAnomaly: true,
       });
       renderQuestions();
+      saveMetaToLocal();
       showToast('새 문항이 추가되었습니다.', 'success');
     }
 
@@ -1196,6 +1202,7 @@
       }
       state.questions.splice(idx, 1);
       renderQuestions();
+      saveMetaToLocal();
     }
 
     function resetDefaultQuestions() {
@@ -1204,6 +1211,7 @@
       state.questions = JSON.parse(JSON.stringify(DEFAULT_QUESTIONS));
       renderQuestions();
       renderGroupingModeDropdown();
+      saveMetaToLocal();
       showToast('기본 예시 5문항으로 초기화되었습니다.');
     }
 
@@ -1299,6 +1307,7 @@
       state.groupingMode = mode;
       if (groupingModeDD) groupingModeDD.setValue(mode);
       regroupFiles();
+      saveMetaToLocal();
     }
 
     function updateGroupingModeUI() {
@@ -1421,11 +1430,15 @@
         }
         banner.classList.add('hidden');
         regroupFiles();
+        saveFilesToIndexedDB();
+        saveMetaToLocal();
         showToast(`PDF ${totalPdfPages}페이지를 ${state.groups.length}개 세트로 자동 분할했습니다.`, 'success');
         return;
       }
 
       regroupFiles();
+      saveFilesToIndexedDB();
+      saveMetaToLocal();
       showToast(`${imgFiles.length}장의 이미지가 그룹핑되었습니다.`, 'success');
     }
 
@@ -1494,32 +1507,24 @@
           ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200"><i data-lucide="alert-circle" class="w-3 h-3"></i>${g.missingPages.map(p => p + 'p').join(', ')} 누락</span>`
           : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200"><i data-lucide="check" class="w-3 h-3"></i>${g.pages.length}/${state.totalPages}장 일치</span>`;
 
-        const thumbsHtml = g.pages.map(p => `
-          <div class="w-28 sm:w-32 shrink-0 bg-slate-50 border border-slate-200 rounded-xl p-2 flex flex-col gap-1.5">
-            <div class="flex items-center justify-between">
-              <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-white">${p.pageNum}p</span>
-              <button onclick="rotateFile('${p.file.id}')" class="p-1 rounded bg-white border border-slate-200 hover:bg-brand-50 hover:text-brand-600 text-slate-600 transition-colors" title="90도 회전">
-                <i data-lucide="rotate-cw" class="w-3 h-3"></i>
-              </button>
-            </div>
-            <div class="aspect-[3/4] rounded-lg bg-white border border-slate-100 overflow-hidden flex items-center justify-center">
-              <img src="${p.file.dataUrl}" alt="${escapeHtml(p.file.name)}" class="w-full h-full object-contain transition-transform duration-200" style="transform: rotate(${p.file.rotation || 0}deg);" />
-            </div>
-            <p class="text-[10px] font-medium text-slate-500 truncate" title="${escapeHtml(p.file.name)}">${escapeHtml(p.file.name)}</p>
-          </div>
+        const pageBadgesHtml = g.pages.map(p => `
+          <span class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-slate-50 border border-slate-200 text-slate-700" title="${escapeHtml(p.file.name)} (${escapeHtml(p.file.size)})">
+            <span class="font-bold text-slate-900">${p.pageNum}p</span>
+            <span class="max-w-[110px] truncate text-slate-400">${escapeHtml(p.file.name)}</span>
+          </span>
         `).join('');
 
         return `
-          <div class="bg-white border ${isMissing ? 'border-rose-200' : 'border-slate-200'} rounded-xl p-4 shadow-sm">
-            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div class="bg-white border ${isMissing ? 'border-rose-200' : 'border-slate-200'} rounded-xl p-3.5 shadow-sm">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
               <div class="flex items-center gap-2">
                 <span class="text-sm font-bold font-mono text-slate-900">${escapeHtml(g.respondentId)}</span>
                 ${badgeHtml}
               </div>
               <span class="text-xs text-slate-400">총 ${g.pages.length}장 묶임</span>
             </div>
-            <div class="flex items-start gap-3 overflow-x-auto pb-1">
-              ${thumbsHtml}
+            <div class="flex flex-wrap items-center gap-1.5">
+              ${pageBadgesHtml}
             </div>
           </div>
         `;
@@ -1532,12 +1537,18 @@
       if (!f) return;
       f.rotation = ((f.rotation || 0) + 90) % 360;
       renderGroups();
+      saveFilesToIndexedDB();
     }
 
     function clearAllFiles() {
       state.files = [];
       state.groups = [];
+      state.results = [];
       renderGroups();
+      renderDashboard();
+      saveFilesToIndexedDB();
+      saveMetaToLocal();
+      showToast('업로드 파일과 분류 결과가 초기화되었습니다.', 'info');
     }
 
     // ---- Sample 4 Multi-Page Sets Generator ----
@@ -1683,6 +1694,8 @@
       state.groupingMode = 'filename';
       updateGroupingModeUI();
       regroupFiles();
+      saveFilesToIndexedDB();
+      saveMetaToLocal();
       showToast('샘플 다중 페이지 설문 4세트(정상 2, 검수필요 1, 누락 1)를 불러왔습니다.', 'success');
     }
 
@@ -2065,6 +2078,7 @@
           status: finalStatus,
           memo: '',
         });
+        saveMetaToLocal();
       }
 
       if (batchAborted) {
@@ -2448,6 +2462,7 @@
       if (!r) return;
       commitCurrentReviewInputs();
       r.status = r.missingPages.length > 0 ? '페이지 누락' : '완료';
+      saveMetaToLocal();
       renderDashboard();
       showToast(`응답자 ${r.respondentId} 검수 내용이 저장되었습니다.`, 'success');
 
@@ -2527,6 +2542,7 @@
 
       renderQuestions();
       closeSettingsModal();
+      saveMetaToLocal();
       showToast('설정이 저장되었습니다.', 'success');
     }
 
@@ -2541,6 +2557,131 @@
       return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
 
+    // ---- Local Auto-Save (localStorage for meta/results + IndexedDB for files) ----
+    const LOCAL_META_KEY = 'jev_survey_state_v1';
+    const IDB_NAME = 'jev_survey_files_db';
+    const IDB_STORE = 'files_store';
+    let isRestoringLocal = false;
+
+    function saveMetaToLocal() {
+      if (isRestoringLocal) return;
+      try {
+        const compactResults = (state.results || []).map(r => ({
+          respondentId: r.respondentId,
+          pageCount: r.pageCount,
+          expectedPages: r.expectedPages,
+          missingPages: r.missingPages,
+          answers: r.answers,
+          status: r.status,
+          memo: r.memo || '',
+        }));
+        const snapshot = {
+          totalPages: state.totalPages,
+          groupingMode: state.groupingMode,
+          questions: state.questions,
+          settings: state.settings,
+          results: compactResults,
+          savedAt: Date.now(),
+        };
+        localStorage.setItem(LOCAL_META_KEY, JSON.stringify(snapshot));
+      } catch (e) {
+        console.warn('localStorage save skipped:', e);
+      }
+    }
+
+    function openFilesDB() {
+      return new Promise((resolve, reject) => {
+        if (!window.indexedDB) return reject(new Error('IndexedDB not supported'));
+        const req = indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(IDB_STORE)) {
+            db.createObjectStore(IDB_STORE);
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function saveFilesToIndexedDB() {
+      if (isRestoringLocal) return;
+      try {
+        const db = await openFilesDB();
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        const store = tx.objectStore(IDB_STORE);
+        store.put(state.files, 'uploaded_files');
+        await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = rej; });
+        db.close();
+      } catch (e) {
+        console.warn('IndexedDB save skipped:', e);
+      }
+    }
+
+    async function restoreFromLocal() {
+      isRestoringLocal = true;
+      let restoredResults = 0;
+      let restoredFiles = 0;
+      try {
+        const raw = localStorage.getItem(LOCAL_META_KEY);
+        if (raw) {
+          const snap = JSON.parse(raw);
+          if (typeof snap.totalPages === 'number') state.totalPages = snap.totalPages;
+          if (snap.groupingMode === 'filename' || snap.groupingMode === 'fixed') state.groupingMode = snap.groupingMode;
+          if (Array.isArray(snap.questions) && snap.questions.length) state.questions = snap.questions;
+          if (snap.settings && typeof snap.settings === 'object') {
+            state.settings = { ...state.settings, ...snap.settings };
+          }
+          if (Array.isArray(snap.results)) {
+            state.results = snap.results;
+            restoredResults = snap.results.length;
+          }
+        }
+      } catch (e) {
+        console.warn('localStorage restore failed:', e);
+      }
+
+      try {
+        const db = await openFilesDB();
+        const tx = db.transaction(IDB_STORE, 'readonly');
+        const store = tx.objectStore(IDB_STORE);
+        const files = await new Promise((res, rej) => {
+          const req = store.get('uploaded_files');
+          req.onsuccess = () => res(req.result);
+          req.onerror = () => rej(req.error);
+        });
+        db.close();
+        if (Array.isArray(files) && files.length) {
+          state.files = files;
+          restoredFiles = files.length;
+        }
+      } catch (e) {
+        console.warn('IndexedDB restore skipped:', e);
+      }
+
+      renderTotalPagesDropdown();
+      renderGroupingModeDropdown();
+      renderQuestions();
+      updateGroupingModeUI();
+      regroupFiles();
+
+      // Re-attach pagesMap from restored groups for review modal
+      const groupById = new Map(state.groups.map(g => [g.respondentId, g]));
+      state.results.forEach(r => {
+        const g = groupById.get(r.respondentId);
+        const pm = {};
+        if (g) g.pages.forEach(p => { pm[p.pageNum] = p.file; });
+        r.pagesMap = pm;
+      });
+
+      isRestoringLocal = false;
+      renderDashboard();
+
+      if (restoredResults > 0 || restoredFiles > 0) {
+        showToast(`이전 작업을 자동으로 복원했습니다 (결과 ${restoredResults}명 · 이미지 ${restoredFiles}장).`, 'info');
+      }
+    }
+
     // ---- Init ----
     window.addEventListener('DOMContentLoaded', () => {
       renderTotalPagesDropdown();
@@ -2549,6 +2690,7 @@
       updateGroupingModeUI();
       switchTab(1);
       lucide.createIcons();
+      restoreFromLocal();
     });
   </script>
 </body>
