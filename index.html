@@ -930,7 +930,7 @@
           configHtml = `
             <div class="md:col-span-12 flex flex-wrap items-center gap-2 text-xs text-violet-800 bg-violet-50/70 border border-violet-200/80 rounded-xl px-3 py-2">
               <i data-lucide="hash" class="w-3.5 h-3.5 text-violet-600 shrink-0"></i>
-              <span><strong>Choice 1~100</strong> 보기(100개) + <code>미작성</code>, <code>판독불가</code> 자동 포함 · 신뢰도 <strong>${Math.round(state.settings.choiceThreshold * 100)}%</strong> 미만 시 검수 필요</span>
+              <span><strong>십의 자리·일의 자리 (0~9)</strong> 분할 판독 + <code>미작성</code>, <code>판독불가</code> 자동 포함 · 신뢰도 <strong>${Math.round(state.settings.choiceThreshold * 100)}%</strong> 미만 시 검수 필요</span>
             </div>
           `;
         } else if (q.type === 'phone') {
@@ -1226,10 +1226,10 @@
               criteria: opts.reduce((acc, o) => { acc[o] = o; return acc; }, {}),
             };
           } else if (q.type === 'age') {
-            questionsObj[q.id] = {
-              type: 'choice',
-              instructions: `[${p}p] ${q.title} 칸에 적힌 손글씨 숫자는 몇 살입니까?`,
-              criteria: { '1': '1', '2': '2', '...': '(1~100 전체)', '100': '100', '미작성': '미작성', '판독불가': '판독불가' },
+            questionsObj[`${q.id}__tens,ones`] = {
+              type: 'choice (십의자리+일의자리)',
+              instructions: `[${p}p] ${q.title} 칸에 적힌 손글씨 숫자 십의 자리·일의 자리(0~9) 분할 추출`,
+              criteria: { '0': '0', '...': '(0~9)', '9': '9', '미작성': '미작성', '판독불가': '판독불가' },
             };
           } else if (q.type === 'phone') {
             questionsObj[`${q.id}__d1..d8`] = {
@@ -1711,10 +1711,16 @@
             criteria: optionsArrayToDict(opts),
           };
         } else if (q.type === 'age') {
-          questionsObj[q.id] = {
+          const digitCrit = optionsArrayToDict(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '미작성', '판독불가']);
+          questionsObj[`${q.id}__tens`] = {
             type: 'choice',
-            instructions: `[${pageNum}p] ${q.title} 칸에 적힌 손글씨 숫자는 몇 살입니까?`,
-            criteria: optionsArrayToDict([...AGE_OPTIONS, '미작성', '판독불가']),
+            instructions: `[${pageNum}p] ${q.title} 손글씨 입력 칸에 적힌 숫자 중 십의 자리 숫자(첫 번째 숫자, 한 자릿수면 0)는 몇입니까? 칸이 비어 있으면 미작성을 고르세요.`,
+            criteria: digitCrit,
+          };
+          questionsObj[`${q.id}__ones`] = {
+            type: 'choice',
+            instructions: `[${pageNum}p] ${q.title} 손글씨 입력 칸에 적힌 숫자 중 일의 자리 숫자(두 번째 숫자)는 몇입니까? 칸이 비어 있으면 미작성을 고르세요.`,
+            criteria: digitCrit,
           };
         } else if (q.type === 'phone') {
           const digitCrit = optionsArrayToDict(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '미작성', '판독불가']);
@@ -1940,6 +1946,40 @@
                       hasReviewIssue = true;
                     }
                     answers[q.id] = { value: phoneVal, confidence: isNaN(minConf) ? 0 : minConf, page: pNum };
+                    return;
+                  }
+                  if (q.type === 'age') {
+                    const rawT = apiResult[`${q.id}__tens`];
+                    const rawO = apiResult[`${q.id}__ones`];
+                    const parseDigit = (rawD) => {
+                      if (rawD && typeof rawD === 'object') {
+                        return {
+                          v: String(rawD.choice ?? rawD.value ?? rawD.answer ?? '판독불가'),
+                          c: Number(rawD.confidence ?? rawD.score ?? 0),
+                        };
+                      }
+                      if (rawD !== undefined && rawD !== null) return { v: String(rawD), c: 1 };
+                      return { v: '판독불가', c: 0 };
+                    };
+                    const t = parseDigit(rawT);
+                    const o = parseDigit(rawO);
+                    const minConf = Math.min(isNaN(t.c) ? 0 : t.c, isNaN(o.c) ? 0 : o.c);
+                    let ageVal = '판독불가';
+                    if (t.v === '미작성' && o.v === '미작성') {
+                      ageVal = '미작성';
+                    } else if (/^\d$/.test(t.v) && /^\d$/.test(o.v)) {
+                      const num = parseInt(`${t.v}${o.v}`, 10);
+                      ageVal = String(num);
+                    } else if (t.v === '미작성' && /^\d$/.test(o.v)) {
+                      ageVal = o.v;
+                      hasReviewIssue = true;
+                    } else {
+                      hasReviewIssue = true;
+                    }
+                    if (ageVal === '판독불가' || minConf < state.settings.choiceThreshold) {
+                      hasReviewIssue = true;
+                    }
+                    answers[q.id] = { value: ageVal, confidence: minConf, page: pNum };
                     return;
                   }
                   const raw = apiResult[q.id];
