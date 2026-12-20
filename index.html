@@ -179,6 +179,11 @@
           <p class="text-sm text-slate-500 mt-1">설문 1세트당 총 페이지 수와 각 문항이 위치한 페이지를 지정하면, 페이지별로 필요한 질문만 Jev API에 묶어 전송합니다.</p>
         </div>
         <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <button id="autoExtractTemplateBtn" onclick="triggerAutoExtractTemplate()" class="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs sm:text-sm font-semibold text-violet-700 bg-violet-50 border border-violet-200 rounded-lg hover:bg-violet-100 transition-colors shadow-sm">
+            <i data-lucide="sparkles" class="w-4 h-4 text-violet-600"></i>
+            AI 템플릿 자동 생성
+          </button>
+          <input type="file" id="templateExtractInput" accept="image/png,image/jpeg,image/webp,.pdf" multiple class="hidden" onchange="handleAutoExtractTemplateFiles(event)" />
           <button onclick="saveTemplateJson()" class="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs sm:text-sm font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors shadow-sm">
             <i data-lucide="save" class="w-4 h-4 text-slate-500"></i>
             템플릿 저장
@@ -1185,6 +1190,111 @@
     function triggerLoadTemplate() {
       const input = document.getElementById('templateFileInput');
       if (input) input.click();
+    }
+
+    function triggerAutoExtractTemplate() {
+      const input = document.getElementById('templateExtractInput');
+      if (input) input.click();
+    }
+
+    async function handleAutoExtractTemplateFiles(event) {
+      const fileList = Array.from(event.target.files || []);
+      event.target.value = '';
+      if (!fileList.length) return;
+
+      const btn = document.getElementById('autoExtractTemplateBtn');
+      const prevHtml = btn ? btn.innerHTML : '';
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i> AI 분석 중...';
+        lucide.createIcons();
+      }
+
+      try {
+        const pages = [];
+        for (const f of fileList) {
+          const isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+          if (isPdf) {
+            if (!window.pdfjsLib) throw new Error('PDF.js 로더가 아직 준비되지 않았습니다.');
+            const buf = await f.arrayBuffer();
+            const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+            const maxPages = Math.min(20, pdf.numPages);
+            for (let p = 1; p <= maxPages; p++) {
+              const page = await pdf.getPage(p);
+              const vp0 = page.getViewport({ scale: 1 });
+              const scale = Math.min(2, 1280 / Math.max(vp0.width, vp0.height));
+              const vp = page.getViewport({ scale });
+              const canvas = document.createElement('canvas');
+              canvas.width = Math.round(vp.width);
+              canvas.height = Math.round(vp.height);
+              const ctx = canvas.getContext('2d');
+              await page.render({ canvasContext: ctx, viewport: vp }).promise;
+              const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+              pages.push({ page: pages.length + 1, media_type: 'image/jpeg', data: dataUrl.split(',')[1] });
+              page.cleanup();
+              canvas.width = 0; canvas.height = 0;
+              if (pages.length >= 20) break;
+            }
+          } else if (f.type.startsWith('image/')) {
+            const dataUrl = await new Promise((res, rej) => {
+              const r = new FileReader();
+              r.onload = () => res(r.result);
+              r.onerror = () => rej(new Error(`${f.name} 읽기 실패`));
+              r.readAsDataURL(f);
+            });
+            const { format, base64Data } = await prepareImageForApi(dataUrl, 1280, 'full');
+            pages.push({ page: pages.length + 1, media_type: `image/${format === 'jpg' ? 'jpeg' : format}`, data: base64Data });
+          }
+          if (pages.length >= 20) break;
+        }
+
+        if (!pages.length) throw new Error('분석할 설문지 이미지 또는 PDF를 찾지 못했습니다.');
+
+        showToast(`Claude Sonnet 5.5가 설문지 ${pages.length}페이지를 분석 중입니다...`, 'info');
+        const baseEndpoint = (state.settings.apiEndpoint || 'https://survey-classifier.hseung0131.workers.dev').replace(/\/+$/, '');
+        const headers = { 'Content-Type': 'application/json' };
+        if (state.settings.accessPin) headers['X-Access-Pin'] = state.settings.accessPin;
+
+        const resp = await fetch(`${baseEndpoint}/extract-template`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ pages }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data.template || !Array.isArray(data.template.questions)) {
+          throw new Error(data.error || `HTTP ${resp.status} — Worker에 ANTHROPIC_API_KEY와 최신 worker.js가 적용되었는지 확인하세요.`);
+        }
+
+        const tpl = data.template;
+        state.totalPages = Math.max(1, Math.min(20, Number(tpl.totalPages) || pages.length));
+        state.questions = tpl.questions.map((q, i) => ({
+          id: String(q.id || `q${i + 1}`).trim(),
+          title: String(q.title || `문항 ${i + 1}`).trim(),
+          page: Math.max(1, Math.min(state.totalPages, Number(q.page) || 1)),
+          type: ['choice', 'age', 'phone', 'noul'].includes(q.type) ? q.type : 'choice',
+          options: Array.isArray(q.options) ? q.options.map(String) : [],
+          detectAnomaly: typeof q.detectAnomaly === 'boolean' ? q.detectAnomaly : true,
+          multiSelect: Boolean(q.multiSelect),
+          ...(q.phoneCrop ? { phoneCrop: q.phoneCrop } : {}),
+          ...(q.prompt ? { prompt: String(q.prompt) } : {}),
+          ...(q.hint ? { hint: String(q.hint) } : {}),
+        }));
+
+        if (totalPagesDD) totalPagesDD.setValue(String(state.totalPages));
+        renderQuestions();
+        renderGroupingModeDropdown();
+        regroupFiles();
+        saveMetaToLocal();
+        showToast(`AI가 ${state.totalPages}페이지 · ${state.questions.length}개 문항 템플릿을 자동 생성했습니다!`, 'success');
+      } catch (err) {
+        showToast(`AI 템플릿 생성 실패: ${err.message}`, 'error');
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = prevHtml;
+          lucide.createIcons();
+        }
+      }
     }
 
     function loadTemplateJson(event) {

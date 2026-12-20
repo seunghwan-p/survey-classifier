@@ -33,7 +33,7 @@ export default {
       }
     }
 
-    // 잠금 화면 전용 비밀번호 확인 요청 (TypeSafe API 크레딧 소모 없음)
+    // 잠금 화면 전용 비밀번호 확인 요청 (API 크레딧 소모 없음)
     if (request.headers.get("X-Verify-Only") === "true") {
       return new Response(JSON.stringify({ ok: true, pinConfigured: Boolean(env.ACCESS_PIN) }), {
         status: 200,
@@ -41,6 +41,127 @@ export default {
       });
     }
 
+    const url = new URL(request.url);
+
+    // Claude Sonnet 5.5 기반 설문 템플릿 자동 생성 엔드포인트
+    if (url.pathname === "/extract-template") {
+      if (!env.ANTHROPIC_API_KEY) {
+        return new Response(JSON.stringify({ error: "Worker에 ANTHROPIC_API_KEY 시크릿이 설정되어 있지 않습니다." }), {
+          status: 503,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      try {
+        const reqData = await request.json();
+        const pages = Array.isArray(reqData.pages) ? reqData.pages : [];
+        if (pages.length === 0 || pages.length > 20) {
+          return new Response(JSON.stringify({ error: "1~20페이지 범위의 설문지 이미지를 전달해 주세요." }), {
+            status: 400,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+
+        const contentBlocks = [];
+        for (const p of pages) {
+          contentBlocks.push({ type: "text", text: `=== 페이지 ${p.page} ===` });
+          contentBlocks.push({
+            type: "image",
+            source: {
+              type: "base64",
+              media_type: p.media_type || "image/jpeg",
+              data: p.data,
+            },
+          });
+        }
+        contentBlocks.push({
+          type: "text",
+          text: `위 ${pages.length}페이지 분량의 설문지 스캔본을 분석해 Jev Survey Classifier용 템플릿 JSON만 출력하세요.
+
+출력 스키마(JSON 외 다른 설명 텍스트/마크다운 금지):
+{
+  "totalPages": ${pages.length},
+  "questions": [
+    {
+      "id": "q1",
+      "title": "1. 성별",
+      "page": 1,
+      "type": "choice",
+      "options": ["남성", "여성"],
+      "detectAnomaly": true,
+      "multiSelect": false,
+      "hint": ""
+    }
+  ]
+}
+
+규칙:
+1. type은 반드시 "choice", "age", "phone", "noul" 중 하나만 사용하세요.
+2. 객관식 단일 선택은 type="choice", multiSelect=false, detectAnomaly=true.
+3. "모두 선택", "복수 응답" 문항은 type="choice", multiSelect=true, detectAnomaly=false.
+4. 만 나이/연령 손글씨 입력 칸은 type="age", options=[], detectAnomaly=true.
+5. 010 휴대전화 번호 손글씨 칸은 type="phone", options=[], phoneCrop=("top"|"middle"|"bottom"|"full" 중 해당 칸의 세로 위치에 맞게 지정), detectAnomaly=true.
+6. 건의사항·개선사항 등 자유 서술 주관식 칸은 type="noul", prompt="... 칸에 손글씨가 적혀 있습니까?" 포함.
+7. 지출금액·인원수 등 숫자 칸이 빈칸일 수 있는 choice 문항은 오탐 방지를 위해 hint에 짧은 판별 기준(예: "빈칸이거나 가로선만 있으면 반드시 미체크를 고르세요.")을 넣어주세요.
+8. 보기 텍스트 안에 쉼표(,)가 있으면 가운뎃점(·)으로 치환하세요. (예: "목포, 신안" -> "목포·신안")
+9. JSON 객체 하나만 반환하세요.`,
+        });
+
+        const claudeResp = await fetch("https://api.anthropic.com/v1/messages", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": env.ANTHROPIC_API_KEY,
+            "anthropic-version": "2026-10-21",
+          },
+          body: JSON.stringify({
+            model: "claude-sonnet-5-5",
+            max_tokens: 8192,
+            output_config: { effort: "medium" },
+            messages: [{ role: "user", content: contentBlocks }],
+          }),
+        });
+
+        const claudeText = await claudeResp.text();
+        if (!claudeResp.ok) {
+          return new Response(JSON.stringify({ error: `Claude API 오류 (${claudeResp.status})`, detail: claudeText }), {
+            status: claudeResp.status,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+
+        const claudeData = JSON.parse(claudeText);
+        const rawText = (claudeData.content || [])
+          .filter((b) => b.type === "text")
+          .map((b) => b.text)
+          .join("\n")
+          .trim();
+
+        const cleaned = rawText
+          .replace(/^```json\s*/i, "")
+          .replace(/^```\s*/i, "")
+          .replace(/\s*```$/, "")
+          .trim();
+
+        const templateObj = JSON.parse(cleaned);
+        return new Response(JSON.stringify({
+          ok: true,
+          model: claudeData.model || "claude-sonnet-5-5",
+          usage: claudeData.usage || null,
+          template: templateObj,
+        }), {
+          status: 200,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      } catch (err) {
+        return new Response(JSON.stringify({ error: `템플릿 추출 실패: ${err.message}` }), {
+          status: 500,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+    }
+
+    // 기본 경로: TypeSafe System One API 프록시
     const body = await request.text();
 
     try {
