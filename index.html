@@ -986,7 +986,7 @@
           choice: q.multiSelect ? `복수선택 · ${q.options.length}개` : `객관식 · ${q.options.length}개`,
           age: '연령 (1~100)',
           number: '숫자 (0~99)',
-          phone: `휴대전화 · ${q.phoneCrop === 'top' ? '상단' : q.phoneCrop === 'middle' ? '중앙' : q.phoneCrop === 'bottom' ? '하단' : '전체'}`,
+          phone: '휴대전화 · 전체',
           noul: '주관식 유무',
         };
         const typeBadgeColor = {
@@ -1051,25 +1051,11 @@
               </div>
             `;
           } else if (q.type === 'phone') {
-            const cropMode = q.phoneCrop || 'full';
             configHtml = `
               <div class="md:col-span-12 space-y-2">
                 <div class="flex flex-wrap items-center gap-2 text-xs text-sky-800 bg-sky-50/70 border border-sky-200/80 rounded-xl px-3 py-2">
                   <i data-lucide="phone" class="w-3.5 h-3.5 text-sky-600 shrink-0"></i>
-                  <span><strong>휴대전화 8자리 (010-XXXX-YYYY)</strong> 각 자리 숫자(0~9) + <code>미작성</code> 자동 추출 · 실패 시 Claude 2차 폴백</span>
-                </div>
-                <div class="flex flex-wrap items-center gap-2 text-xs text-slate-600 px-1">
-                  <span class="font-semibold text-slate-700">인식 영역 확대 크롭:</span>
-                  ${[
-                    { id: 'full', label: '전체 페이지' },
-                    { id: 'top', label: '상단 (0~45%)' },
-                    { id: 'middle', label: '중앙 (28~72%)' },
-                    { id: 'bottom', label: '하단 (55~100%)' },
-                  ].map(opt => `
-                    <button type="button" onclick="updateQuestionField(${idx}, 'phoneCrop', '${opt.id}')" class="px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors ${cropMode === opt.id ? 'bg-sky-600 text-white border-sky-600 shadow-sm' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}">
-                      ${opt.label}
-                    </button>
-                  `).join('')}
+                  <span><strong>휴대전화 8자리 (010-XXXX-YYYY)</strong> 전체 페이지 기준 각 자리 숫자(0~9) + <code>미작성</code> 자동 추출 · 실패 시 Claude 2차 폴백</span>
                 </div>
                 <div>
                   <label class="block text-[11px] font-semibold text-slate-500 mb-1">판별 힌트 (선택)</label>
@@ -2320,24 +2306,7 @@
     }
 
     async function callJevApiForPage(file, pageNum, pageQs, maxRetries = 2) {
-      const croppedPhoneQs = pageQs.filter(q => q.type === 'phone' && q.phoneCrop && q.phoneCrop !== 'full');
-      if (croppedPhoneQs.length === 0) {
-        return callJevApiSingle(file, pageNum, pageQs, 'full', maxRetries);
-      }
-
-      const regularQs = pageQs.filter(q => !(q.type === 'phone' && q.phoneCrop && q.phoneCrop !== 'full'));
-      const merged = {};
-      const tasks = [];
-
-      if (regularQs.length > 0) {
-        tasks.push(callJevApiSingle(file, pageNum, regularQs, 'full', maxRetries).then(res => Object.assign(merged, res)));
-      }
-      croppedPhoneQs.forEach(pq => {
-        tasks.push(callJevApiSingle(file, pageNum, [pq], pq.phoneCrop, maxRetries).then(res => Object.assign(merged, res)));
-      });
-
-      await Promise.all(tasks);
-      return merged;
+      return callJevApiSingle(file, pageNum, pageQs, 'full', maxRetries);
     }
 
     let batchAborted = false;
@@ -2572,7 +2541,7 @@
           // Demo simulation mode
           await new Promise(r => setTimeout(r, 320));
           state.questions.forEach(q => {
-            if (!pagesMap[q.page]) {
+            if (!pagesMap[q.page] || pagesMap[q.page].isBlankPlaceholder) {
               answers[q.id] = { value: '페이지 누락', confidence: 0, page: q.page };
               return;
             }
@@ -2920,7 +2889,7 @@
       const file = r.pagesMap[state.reviewPage];
       const img = document.getElementById('reviewImagePreview');
       const missingBox = document.getElementById('reviewMissingPageBox');
-      if (file) {
+      if (file && !file.isBlankPlaceholder) {
         img.classList.remove('hidden');
         missingBox.classList.add('hidden');
         img.src = file.dataUrl;
