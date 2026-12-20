@@ -172,28 +172,30 @@
   <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
 
     <!-- ==================== TAB 1: 문항 및 페이지 세팅 ==================== -->
-    <section id="tab1" class="fade-in space-y-6">
-      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <section id="tab1" class="fade-in space-y-5">
+      <div class="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <h2 class="text-xl font-bold text-slate-900">문항 및 페이지 매핑 세팅</h2>
-          <p class="text-sm text-slate-500 mt-1">설문 1세트당 총 페이지 수와 각 문항이 위치한 페이지를 지정하면, 페이지별로 필요한 질문만 Jev API에 묶어 전송합니다.</p>
+          <h2 class="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">문항 및 페이지 매핑 세팅</h2>
+          <p class="text-xs sm:text-sm text-slate-500 mt-1">설문 1세트당 총 페이지와 문항별 위치를 지정하면 페이지별로 필요한 질문만 묶어 전송합니다.</p>
         </div>
         <div class="flex flex-wrap items-center gap-2 shrink-0">
-          <button id="autoExtractTemplateBtn" onclick="triggerAutoExtractTemplate()" class="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs sm:text-sm font-semibold text-violet-700 bg-violet-50 border border-violet-200 rounded-lg hover:bg-violet-100 transition-colors shadow-sm">
+          <button id="autoExtractTemplateBtn" onclick="triggerAutoExtractTemplate()" class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-violet-700 bg-violet-50 border border-violet-200 rounded-xl hover:bg-violet-100 transition-colors">
             <i data-lucide="sparkles" class="w-4 h-4 text-violet-600"></i>
-            AI 템플릿 자동 생성
+            AI 템플릿 생성
           </button>
           <input type="file" id="templateExtractInput" accept="image/png,image/jpeg,image/webp,.pdf" multiple class="hidden" onchange="handleAutoExtractTemplateFiles(event)" />
-          <button onclick="saveTemplateJson()" class="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs sm:text-sm font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors shadow-sm">
-            <i data-lucide="save" class="w-4 h-4 text-slate-500"></i>
-            템플릿 저장
-          </button>
-          <button onclick="triggerLoadTemplate()" class="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs sm:text-sm font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors shadow-sm">
-            <i data-lucide="folder-open" class="w-4 h-4 text-slate-500"></i>
-            템플릿 불러오기
-          </button>
+          <div class="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50/70 p-0.5">
+            <button onclick="saveTemplateJson()" class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-white hover:shadow-xs rounded-lg transition-all">
+              <i data-lucide="save" class="w-3.5 h-3.5 text-slate-500"></i>
+              저장
+            </button>
+            <button onclick="triggerLoadTemplate()" class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-white hover:shadow-xs rounded-lg transition-all">
+              <i data-lucide="folder-open" class="w-3.5 h-3.5 text-slate-500"></i>
+              불러오기
+            </button>
+          </div>
           <input type="file" id="templateFileInput" accept=".json,application/json" class="hidden" onchange="loadTemplateJson(event)" />
-          <button onclick="addQuestion()" class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-white bg-brand-600 rounded-lg hover:bg-brand-700 transition-colors shadow-sm">
+          <button onclick="addQuestion()" class="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-brand-600 rounded-xl hover:bg-brand-700 transition-colors shadow-sm">
             <i data-lucide="plus" class="w-4 h-4"></i>
             문항 추가
           </button>
@@ -233,20 +235,21 @@
         </div>
       </div>
 
-      <!-- Live Payload Preview -->
-      <div class="bg-slate-900 text-slate-100 rounded-xl overflow-hidden border border-slate-800 shadow-sm">
-        <div class="px-4 py-3 bg-slate-800/90 border-b border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div class="flex items-center gap-2 flex-wrap">
+      <!-- Live Payload Preview (Collapsible) -->
+      <details class="bg-slate-900 text-slate-100 rounded-2xl overflow-hidden border border-slate-800 shadow-sm group">
+        <summary class="px-4 py-3 bg-slate-800/90 flex items-center justify-between gap-2 cursor-pointer select-none list-none hover:bg-slate-800 transition-colors">
+          <div class="flex items-center gap-2">
             <i data-lucide="code-2" class="w-4 h-4 text-emerald-400"></i>
-            <span class="text-xs font-semibold text-slate-200">실시간 Jev API 요청 JSON 페이로드 (페이지별 분리 호출 구조)</span>
+            <span class="text-xs font-semibold text-slate-200">개발자용 API 요청 JSON 페이로드 미리보기</span>
+            <span class="text-[11px] text-slate-400">(클릭하여 펼치기)</span>
           </div>
-          <button onclick="copyPayloadJson()" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold bg-slate-700 hover:bg-slate-600 rounded-lg text-slate-100 transition-colors self-start sm:self-auto">
+          <button type="button" onclick="event.preventDefault(); copyPayloadJson()" class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold bg-slate-700 hover:bg-slate-600 rounded-lg text-slate-100 transition-colors">
             <i data-lucide="copy" class="w-3.5 h-3.5"></i>
             JSON 복사
           </button>
-        </div>
-        <pre id="payloadJsonContent" class="p-4 text-xs font-mono overflow-x-auto leading-relaxed text-sky-200 max-h-80"></pre>
-      </div>
+        </summary>
+        <pre id="payloadJsonContent" class="p-4 border-t border-slate-700 text-xs font-mono overflow-x-auto leading-relaxed text-sky-200 max-h-80"></pre>
+      </details>
 
       <!-- Footer CTA -->
       <div class="flex items-center justify-between pt-2">
@@ -262,15 +265,15 @@
     </section>
 
     <!-- ==================== TAB 2: 다중 파일 업로드 & 그룹핑 ==================== -->
-    <section id="tab2" class="hidden fade-in space-y-6">
-      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <section id="tab2" class="hidden fade-in space-y-5">
+      <div class="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 class="text-xl font-bold text-slate-900">다중 파일 업로드 & 페이지 그룹핑</h2>
-          <p class="text-sm text-slate-500 mt-1">응답자 1명당 여러 장의 스캔본을 자동으로 묶고, 양면 스캔 회전 보정 및 누락 페이지를 점검하세요.</p>
+          <h2 class="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">다중 파일 업로드 & 페이지 그룹핑</h2>
+          <p class="text-xs sm:text-sm text-slate-500 mt-1">스캔 PDF나 이미지를 올리면 응답자별 세트로 묶어 주고, 첫 세트로 바로 AI 템플릿도 만들 수 있어요.</p>
         </div>
-        <button onclick="loadSampleSurveySets()" class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-brand-700 bg-brand-50 border border-brand-200 rounded-lg hover:bg-brand-100 transition-colors shrink-0">
-          <i data-lucide="sparkles" class="w-4 h-4"></i>
-          샘플 다중 페이지 설문 4세트 불러오기
+        <button onclick="loadSampleSurveySets()" class="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-600 bg-slate-50 border border-slate-200 rounded-xl hover:bg-slate-100 hover:text-slate-900 transition-colors shrink-0">
+          <i data-lucide="sparkles" class="w-3.5 h-3.5 text-brand-600"></i>
+          샘플 4세트 체험
         </button>
       </div>
 
@@ -309,7 +312,12 @@
             <h3 class="text-sm font-bold text-slate-800">그룹핑 결과 (응답자 세트)</h3>
             <span id="groupsSummaryBadge" class="px-2 py-0.5 text-xs font-semibold bg-slate-200 text-slate-700 rounded-full">0세트 · 총 0장</span>
           </div>
-          <button onclick="clearAllFiles()" id="clearFilesBtn" class="hidden text-xs font-semibold text-rose-600 hover:text-rose-700 hover:underline">전체 초기화</button>
+          <div class="flex items-center gap-2.5">
+            <button type="button" onclick="extractTemplateFromFirstGroup()" id="extractFromFirstGroupBtn" class="hidden inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-violet-700 bg-violet-50 border border-violet-200 rounded-lg hover:bg-violet-100 transition-colors">
+              <i data-lucide="sparkles" class="w-3.5 h-3.5"></i> 첫 세트로 AI 템플릿 생성
+            </button>
+            <button onclick="clearAllFiles()" id="clearFilesBtn" class="hidden text-xs font-semibold text-rose-600 hover:text-rose-700 hover:underline">전체 초기화</button>
+          </div>
         </div>
 
         <div id="emptyGroupsState" class="bg-white border border-slate-200 rounded-xl p-10 text-center shadow-sm">
@@ -398,7 +406,7 @@
         <!-- Toolbar -->
         <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div class="flex flex-wrap items-center gap-2">
-            <div id="statusFilterDropdown" class="w-52"></div>
+            <div id="statusFilterDropdown" class="w-52 sm:hidden"></div>
             <div class="hidden sm:flex items-center gap-1 bg-slate-200/70 p-1 rounded-xl">
               <button onclick="setFilter('all')" id="filterAll" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap">전체</button>
               <button onclick="setFilter('완료')" id="filterDone" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap">완료</button>
@@ -523,8 +531,8 @@
       <!-- Body -->
       <div class="flex-1 overflow-y-auto p-6 space-y-5">
         <!-- Image Viewer -->
-        <div id="reviewImageContainer" class="bg-slate-100 rounded-xl border border-slate-200 p-3 flex flex-col items-center justify-center min-h-[220px]">
-          <img id="reviewImagePreview" src="" alt="원본 스캔 이미지" class="max-h-72 w-auto rounded-lg shadow-sm bg-white object-contain transition-transform duration-200" />
+        <div id="reviewImageContainer" class="bg-slate-100/90 rounded-2xl border border-slate-200 p-3 flex flex-col items-center justify-center min-h-[240px]">
+          <img id="reviewImagePreview" src="" alt="원본 스캔 이미지" class="max-h-80 w-auto rounded-xl shadow-sm bg-white object-contain transition-transform duration-200" />
           <div id="reviewMissingPageBox" class="hidden text-center py-8">
             <i data-lucide="file-warning" class="w-10 h-10 text-rose-400 mx-auto mb-2"></i>
             <p class="text-sm font-bold text-rose-700">이 페이지의 스캔본이 누락되었습니다</p>
@@ -1262,73 +1270,121 @@
         }
 
         if (!pages.length) throw new Error('분석할 설문지 이미지 또는 PDF를 찾지 못했습니다.');
+        await runAiTemplateExtraction(pages, btn, false);
+      } catch (err) {
+        showToast(`AI 템플릿 생성 실패: ${err.message}`, 'error');
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = prevHtml;
+          lucide.createIcons();
+        }
+      }
+    }
 
-        showToast(`Claude Sonnet 5.5가 설문지 ${pages.length}페이지를 병렬 분석 중입니다...`, 'info');
-        const baseEndpoint = (state.settings.apiEndpoint || 'https://survey-classifier.hseung0131.workers.dev').replace(/\/+$/, '');
-        const headers = { 'Content-Type': 'application/json' };
-        if (state.settings.accessPin) headers['X-Access-Pin'] = state.settings.accessPin;
+    async function runAiTemplateExtraction(pages, btn, switchToSetup = false) {
+      showToast(`Claude Sonnet 5.5가 설문지 ${pages.length}페이지를 병렬 분석 중입니다...`, 'info');
+      const baseEndpoint = (state.settings.apiEndpoint || 'https://survey-classifier.hseung0131.workers.dev').replace(/\/+$/, '');
+      const headers = { 'Content-Type': 'application/json' };
+      if (state.settings.accessPin) headers['X-Access-Pin'] = state.settings.accessPin;
 
-        const pageResults = new Array(pages.length);
-        let nextIdx = 0;
-        const concurrency = Math.min(4, pages.length);
+      const pageResults = new Array(pages.length);
+      let nextIdx = 0;
+      const concurrency = Math.min(4, pages.length);
 
-        async function extractWorker() {
-          while (nextIdx < pages.length) {
-            const idx = nextIdx++;
-            const p = pages[idx];
-            const resp = await fetch(`${baseEndpoint}/extract-template`, {
-              method: 'POST',
-              headers,
-              body: JSON.stringify({ pages: [p] }),
-              signal: AbortSignal.timeout ? AbortSignal.timeout(45000) : undefined,
-            });
-            const data = await resp.json().catch(() => ({}));
-            if (!resp.ok || !data.template || !Array.isArray(data.template.questions)) {
-              throw new Error(data.error || `${p.page}p HTTP ${resp.status} — Worker에 ANTHROPIC_API_KEY와 최신 worker.js가 적용되었는지 확인하세요.`);
-            }
-            pageResults[idx] = { page: p.page, questions: data.template.questions };
-            if (btn) {
-              const doneCount = pageResults.filter(Boolean).length;
-              btn.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i> AI 분석 (${doneCount}/${pages.length}p)`;
-              lucide.createIcons();
-            }
+      async function extractWorker() {
+        while (nextIdx < pages.length) {
+          const idx = nextIdx++;
+          const p = pages[idx];
+          const resp = await fetch(`${baseEndpoint}/extract-template`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ pages: [p] }),
+            signal: AbortSignal.timeout ? AbortSignal.timeout(45000) : undefined,
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok || !data.template || !Array.isArray(data.template.questions)) {
+            throw new Error(data.error || `${p.page}p HTTP ${resp.status} — Worker에 ANTHROPIC_API_KEY와 최신 worker.js가 적용되었는지 확인하세요.`);
+          }
+          pageResults[idx] = { page: p.page, questions: data.template.questions };
+          if (btn) {
+            const doneCount = pageResults.filter(Boolean).length;
+            btn.innerHTML = `<i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i> AI 분석 (${doneCount}/${pages.length}p)`;
+            lucide.createIcons();
           }
         }
+      }
 
-        await Promise.all(Array.from({ length: concurrency }, () => extractWorker()));
+      await Promise.all(Array.from({ length: concurrency }, () => extractWorker()));
 
-        const seenIds = new Set();
-        const mergedQuestions = [];
-        for (const pr of pageResults) {
-          for (let i = 0; i < pr.questions.length; i++) {
-            const q = pr.questions[i];
-            let qid = String(q.id || `q_p${pr.page}_${i + 1}`).trim();
-            if (seenIds.has(qid)) qid = `${qid}_p${pr.page}_${i + 1}`;
-            seenIds.add(qid);
-            mergedQuestions.push({
-              id: qid,
-              title: String(q.title || `문항 ${mergedQuestions.length + 1}`).trim(),
-              page: pr.page,
-              type: ['choice', 'age', 'number', 'phone', 'noul'].includes(q.type) ? q.type : 'choice',
-              options: Array.isArray(q.options) ? q.options.map(String) : [],
-              detectAnomaly: typeof q.detectAnomaly === 'boolean' ? q.detectAnomaly : true,
-              multiSelect: Boolean(q.multiSelect),
-              ...(q.phoneCrop ? { phoneCrop: q.phoneCrop } : {}),
-              ...(q.prompt ? { prompt: String(q.prompt) } : {}),
-              ...(q.hint ? { hint: String(q.hint) } : {}),
-            });
-          }
+      const seenIds = new Set();
+      const mergedQuestions = [];
+      for (const pr of pageResults) {
+        for (let i = 0; i < pr.questions.length; i++) {
+          const q = pr.questions[i];
+          let qid = String(q.id || `q_p${pr.page}_${i + 1}`).trim();
+          if (seenIds.has(qid)) qid = `${qid}_p${pr.page}_${i + 1}`;
+          seenIds.add(qid);
+          mergedQuestions.push({
+            id: qid,
+            title: String(q.title || `문항 ${mergedQuestions.length + 1}`).trim(),
+            page: pr.page,
+            type: ['choice', 'age', 'number', 'phone', 'noul'].includes(q.type) ? q.type : 'choice',
+            options: Array.isArray(q.options) ? q.options.map(String) : [],
+            detectAnomaly: typeof q.detectAnomaly === 'boolean' ? q.detectAnomaly : true,
+            multiSelect: Boolean(q.multiSelect),
+            ...(q.phoneCrop ? { phoneCrop: q.phoneCrop } : {}),
+            ...(q.prompt ? { prompt: String(q.prompt) } : {}),
+            ...(q.hint ? { hint: String(q.hint) } : {}),
+          });
         }
+      }
 
-        state.totalPages = pages.length;
-        state.questions = mergedQuestions;
+      state.totalPages = pages.length;
+      state.questions = mergedQuestions;
 
-        if (totalPagesDD) totalPagesDD.setValue(String(state.totalPages));
-        renderQuestions();
-        renderGroupingModeDropdown();
-        regroupFiles();
-        saveMetaToLocal();
-        showToast(`AI가 ${state.totalPages}페이지 · ${state.questions.length}개 문항 템플릿을 자동 생성했습니다!`, 'success');
+      if (totalPagesDD) totalPagesDD.setValue(String(state.totalPages));
+      renderQuestions();
+      renderGroupingModeDropdown();
+      regroupFiles();
+      saveMetaToLocal();
+      showToast(`AI가 ${state.totalPages}페이지 · ${state.questions.length}개 문항 템플릿을 자동 생성했습니다! 확인 후 분류를 실행하세요.`, 'success');
+      if (switchToSetup) switchTab(1);
+    }
+
+    async function extractTemplateFromFirstGroup() {
+      if (!state.groups.length) return;
+      const firstGroup = state.groups[0];
+      const orderedFiles = [];
+      if (Array.isArray(firstGroup.pages)) {
+        firstGroup.pages
+          .slice()
+          .sort((a, b) => a.pageNum - b.pageNum)
+          .slice(0, 20)
+          .forEach(p => {
+            if (p && p.file && p.file.dataUrl) orderedFiles.push({ page: p.pageNum, file: p.file });
+          });
+      }
+      if (!orderedFiles.length) {
+        showToast('첫 세트에 분석할 이미지가 없습니다.', 'error');
+        return;
+      }
+
+      const btn = document.getElementById('extractFromFirstGroupBtn');
+      const prevHtml = btn ? btn.innerHTML : '';
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i> AI 분석 중...';
+        lucide.createIcons();
+      }
+
+      try {
+        const pages = [];
+        for (const item of orderedFiles) {
+          const { format, base64Data } = await prepareImageForApi(item.file.dataUrl, 1280, 'full');
+          pages.push({ page: item.page, media_type: `image/${format || 'jpeg'}`, data: base64Data });
+        }
+        await runAiTemplateExtraction(pages, btn, true);
       } catch (err) {
         showToast(`AI 템플릿 생성 실패: ${err.message}`, 'error');
       } finally {
@@ -1730,6 +1786,8 @@
 
       document.getElementById('emptyGroupsState').classList.toggle('hidden', count > 0);
       document.getElementById('clearFilesBtn').classList.toggle('hidden', totalFiles === 0);
+      const extractBtn = document.getElementById('extractFromFirstGroupBtn');
+      if (extractBtn) extractBtn.classList.toggle('hidden', state.groups.length === 0);
       document.getElementById('startClassifyBtn').disabled = count === 0;
 
       const container = document.getElementById('groupsContainer');
