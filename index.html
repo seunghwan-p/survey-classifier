@@ -113,183 +113,62 @@
   <!-- Toast Notification Container -->
   <div id="toastContainer" class="fixed bottom-5 right-5 z-[100] flex flex-col gap-2 pointer-events-none"></div>
 
-  <!-- Top Header -->
-  <header class="bg-white/90 backdrop-blur-md border-b border-slate-200/80 sticky top-0 z-30">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-4">
+  <!-- Top Header (Single Workspace Bar) -->
+  <header class="bg-white/95 backdrop-blur-md border-b border-slate-200/80 sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
       <div class="flex items-center gap-2.5 min-w-0">
-        <div class="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0">
-          <i data-lucide="layers" class="w-4 h-4"></i>
+        <div class="w-8 h-8 rounded-lg bg-brand-600 text-white flex items-center justify-center shrink-0">
+          <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
         </div>
         <div class="flex items-center gap-2 min-w-0">
-          <h1 class="text-sm font-bold text-slate-900 tracking-tight truncate">Jev Survey</h1>
-          <span id="modeBadge" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50/80 text-emerald-700 border border-emerald-200/70 shrink-0">
-            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>jev-1.16.0
+          <h1 class="text-sm sm:text-base font-bold text-slate-900 tracking-tight truncate">설문지 자동 입력</h1>
+          <span id="modeBadge" class="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200/70 shrink-0">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>준비됨
           </span>
         </div>
       </div>
 
-      <div class="flex items-center gap-1.5 shrink-0">
-        <button onclick="lockApp()" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors" title="화면 잠그기">
-          <i data-lucide="lock" class="w-3.5 h-3.5"></i>
-          <span class="hidden sm:inline">잠금</span>
+      <div class="flex items-center gap-2 shrink-0">
+        <button type="button" onclick="openTemplateModal()" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100/80 hover:bg-slate-200/70 border border-slate-200/80 rounded-lg transition-colors">
+          <i data-lucide="list-checks" class="w-3.5 h-3.5 text-brand-600"></i>
+          <span id="headerTemplateSummary">양식: 3p · 5문항</span>
         </button>
-        <button onclick="openSettingsModal()" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200/90 rounded-lg hover:bg-slate-50 transition-colors">
+        <button onclick="openSettingsModal()" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200/90 rounded-lg hover:bg-slate-50 transition-colors" title="고급 설정">
           <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5 text-slate-500"></i>
           <span class="hidden sm:inline">설정</span>
         </button>
-      </div>
-    </div>
-
-    <!-- Step Navigation Bar -->
-    <div class="border-t border-slate-100 bg-slate-50/60">
-      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <nav class="flex items-center gap-1 overflow-x-auto py-2" aria-label="Tabs">
-          <button onclick="switchTab(1)" id="tabBtn1" class="tab-btn flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap">
-            <span class="step-num w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-bold">1</span>
-            <span>문항 세팅</span>
-          </button>
-          <i data-lucide="chevron-right" class="w-3.5 h-3.5 text-slate-300 shrink-0"></i>
-          <button onclick="switchTab(2)" id="tabBtn2" class="tab-btn flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap">
-            <span class="step-num w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-bold">2</span>
-            <span>업로드 · 실행</span>
-            <span id="groupCountBadge" class="hidden ml-0.5 px-1.5 rounded-full text-[10px] bg-brand-100 text-brand-700">0</span>
-          </button>
-          <i data-lucide="chevron-right" class="w-3.5 h-3.5 text-slate-300 shrink-0"></i>
-          <button onclick="switchTab(3)" id="tabBtn3" class="tab-btn flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap">
-            <span class="step-num w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-bold">3</span>
-            <span>결과 · 검수</span>
-            <span id="resultCountBadge" class="hidden ml-0.5 px-1.5 rounded-full text-[10px] bg-slate-200 text-slate-700">0</span>
-          </button>
-        </nav>
+        <button onclick="lockApp()" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors" title="화면 잠그기">
+          <i data-lucide="lock" class="w-3.5 h-3.5"></i>
+        </button>
       </div>
     </div>
   </header>
 
-  <!-- Main Content -->
-  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+  <!-- Main Single Workspace -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
 
-    <!-- ==================== TAB 1: 문항 및 페이지 세팅 ==================== -->
-    <section id="tab1" class="fade-in space-y-5">
-      <div class="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+    <!-- ==================== SECTION 1: 업로드 & 분류 실행 ==================== -->
+    <section id="workspaceUploadSection" class="bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 shadow-sm space-y-5">
+      <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
-          <h2 class="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">문항 및 페이지 매핑 세팅</h2>
-          <p class="text-xs sm:text-sm text-slate-500 mt-1">설문 1세트당 총 페이지와 문항별 위치를 지정하면 페이지별로 필요한 질문만 묶어 전송합니다.</p>
+          <h2 class="text-base sm:text-lg font-bold text-slate-900 tracking-tight">설문지 스캔 파일 올리기</h2>
+          <p class="text-xs text-slate-500 mt-0.5">일괄 스캔 PDF 또는 이미지를 올리면 자동으로 응답자별 세트로 묶어 판독합니다.</p>
         </div>
         <div class="flex flex-wrap items-center gap-2 shrink-0">
-          <button id="autoExtractTemplateBtn" onclick="triggerAutoExtractTemplate()" class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-violet-700 bg-violet-50 border border-violet-200 rounded-xl hover:bg-violet-100 transition-colors">
-            <i data-lucide="sparkles" class="w-4 h-4 text-violet-600"></i>
-            AI 템플릿 생성
-          </button>
-          <input type="file" id="templateExtractInput" accept="image/png,image/jpeg,image/webp,.pdf" multiple class="hidden" onchange="handleAutoExtractTemplateFiles(event)" />
-          <div class="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50/70 p-0.5">
-            <button onclick="saveTemplateJson()" class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-white hover:shadow-xs rounded-lg transition-all">
-              <i data-lucide="save" class="w-3.5 h-3.5 text-slate-500"></i>
-              저장
-            </button>
-            <button onclick="triggerLoadTemplate()" class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-white hover:shadow-xs rounded-lg transition-all">
-              <i data-lucide="folder-open" class="w-3.5 h-3.5 text-slate-500"></i>
-              불러오기
-            </button>
-          </div>
-          <input type="file" id="templateFileInput" accept=".json,application/json" class="hidden" onchange="loadTemplateJson(event)" />
-          <button onclick="addQuestion()" class="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-brand-600 rounded-xl hover:bg-brand-700 transition-colors shadow-sm">
-            <i data-lucide="plus" class="w-4 h-4"></i>
-            문항 추가
-          </button>
-        </div>
-      </div>
-
-      <!-- Total Pages Config Card -->
-      <div class="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div class="flex items-center gap-3">
-          <div class="w-10 h-10 rounded-xl bg-brand-50 text-brand-600 border border-brand-100 flex items-center justify-center shrink-0">
-            <i data-lucide="book-open" class="w-5 h-5"></i>
-          </div>
-          <div>
-            <h3 class="text-sm font-bold text-slate-900">설문 1세트당 총 페이지 수</h3>
-            <p class="text-xs text-slate-500">고정 분할 및 페이지 누락 경고를 판단하는 기준 장수입니다.</p>
-          </div>
-        </div>
-        <div class="flex items-center gap-2">
-          <button onclick="setTotalPages(state.totalPages - 1)" class="w-9 h-9 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 hover:border-slate-300 flex items-center justify-center font-bold text-slate-700 transition-colors active:scale-95">-</button>
-          <div id="totalPagesDropdown" class="w-32"></div>
-          <button onclick="setTotalPages(state.totalPages + 1)" class="w-9 h-9 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 hover:border-slate-300 flex items-center justify-center font-bold text-slate-700 transition-colors active:scale-95">+</button>
-        </div>
-      </div>
-
-      <!-- Questions List -->
-      <div class="space-y-3">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div class="flex items-center gap-2 flex-wrap" id="questionPageFilterBar">
-            <!-- Rendered by JS -->
-          </div>
-          <div class="flex items-center gap-2 shrink-0">
-            <span id="questionCountLabel" class="text-xs font-medium text-slate-500">총 5개 문항</span>
-            <button type="button" onclick="toggleAllQuestionsExpand()" id="toggleAllExpandBtn" class="px-2.5 py-1 text-[11px] font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors">모두 펼치기</button>
-          </div>
-        </div>
-
-        <div id="questionsList" class="space-y-2">
-          <!-- Rendered by JS -->
-        </div>
-      </div>
-
-      <!-- Live Payload Preview (Collapsible) -->
-      <details class="bg-slate-900 text-slate-100 rounded-2xl overflow-hidden border border-slate-800 shadow-sm group">
-        <summary class="px-4 py-3 bg-slate-800/90 flex items-center justify-between gap-2 cursor-pointer select-none list-none hover:bg-slate-800 transition-colors">
-          <div class="flex items-center gap-2">
-            <i data-lucide="code-2" class="w-4 h-4 text-emerald-400"></i>
-            <span class="text-xs font-semibold text-slate-200">개발자용 API 요청 JSON 페이로드 미리보기</span>
-            <span class="text-[11px] text-slate-400">(클릭하여 펼치기)</span>
-          </div>
-          <button type="button" onclick="event.preventDefault(); copyPayloadJson()" class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold bg-slate-700 hover:bg-slate-600 rounded-lg text-slate-100 transition-colors">
-            <i data-lucide="copy" class="w-3.5 h-3.5"></i>
-            JSON 복사
-          </button>
-        </summary>
-        <pre id="payloadJsonContent" class="p-4 border-t border-slate-700 text-xs font-mono overflow-x-auto leading-relaxed text-sky-200 max-h-80"></pre>
-      </details>
-
-      <!-- Footer CTA -->
-      <div class="flex items-center justify-between pt-2">
-        <button onclick="resetDefaultQuestions()" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors">
-          <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
-          기본 예시 5문항으로 초기화
-        </button>
-        <button onclick="switchTab(2)" class="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors shadow-sm">
-          <span>다중 업로드 & 그룹핑으로 이동</span>
-          <i data-lucide="arrow-right" class="w-4 h-4"></i>
-        </button>
-      </div>
-    </section>
-
-    <!-- ==================== TAB 2: 다중 파일 업로드 & 그룹핑 ==================== -->
-    <section id="tab2" class="hidden fade-in space-y-5">
-      <div class="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm">
-        <h2 class="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">다중 파일 업로드 & 페이지 그룹핑</h2>
-        <p class="text-xs sm:text-sm text-slate-500 mt-1">스캔 PDF나 이미지를 올리면 응답자별 세트로 묶어 주고, 회전 보정과 누락 페이지를 바로 점검할 수 있어요.</p>
-      </div>
-
-      <!-- Grouping Strategy Selector -->
-      <div class="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 shadow-sm">
-        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <h3 class="text-sm font-bold text-slate-900">페이지 그룹핑 방식</h3>
-            <p class="text-xs text-slate-500 mt-0.5">업로드된 이미지를 응답자 ID별로 묶는 기준을 선택하세요.</p>
-          </div>
-          <div id="groupingModeDropdown" class="w-full md:w-80"></div>
+          <div id="groupingModeDropdown" class="w-56"></div>
         </div>
       </div>
 
       <!-- Dropzone -->
-      <div id="dropzone" class="relative border-2 border-dashed border-slate-300 bg-white rounded-2xl p-8 sm:p-10 text-center hover:border-brand-500 hover:bg-brand-50/30 transition-all cursor-pointer group">
+      <div id="dropzone" class="relative border-2 border-dashed border-slate-300/90 bg-slate-50/50 rounded-2xl p-7 sm:p-9 text-center hover:border-brand-500 hover:bg-brand-50/30 transition-all cursor-pointer group">
         <input type="file" id="fileInput" multiple accept="image/png,image/jpeg,image/jpg,application/pdf,.pdf" class="hidden" onchange="handleFileSelect(event)" />
-        <div class="mx-auto w-14 h-14 rounded-2xl bg-slate-100 group-hover:bg-brand-100 text-slate-500 group-hover:text-brand-600 flex items-center justify-center transition-colors mb-3">
-          <i data-lucide="upload-cloud" class="w-7 h-7"></i>
+        <div class="mx-auto w-12 h-12 rounded-2xl bg-white border border-slate-200/80 group-hover:border-brand-200 text-slate-500 group-hover:text-brand-600 flex items-center justify-center transition-colors mb-3 shadow-xs">
+          <i data-lucide="upload-cloud" class="w-6 h-6"></i>
         </div>
-        <h3 class="text-base font-bold text-slate-900">스캔된 설문지 이미지(PNG/JPG) 또는 일괄 스캔 PDF를 드래그하거나 클릭하세요</h3>
-        <p class="text-xs text-slate-500 mt-1">여러 이미지 또는 수백 명치가 합쳐진 PDF 1개도 브라우저에서 자동으로 페이지별 분할·그룹핑합니다.</p>
+        <h3 class="text-sm sm:text-base font-bold text-slate-900">스캔 PDF 또는 이미지(PNG/JPG)를 드래그하거나 클릭하세요</h3>
+        <p class="text-xs text-slate-500 mt-1">수백 명이 합쳐진 PDF 1개도 브라우저에서 자동으로 페이지별 분할·그룹핑합니다.</p>
       </div>
+
       <div id="pdfProgressBanner" class="hidden bg-sky-50 border border-sky-200 rounded-xl p-4 flex items-center justify-between gap-4">
         <div class="flex items-center gap-2.5">
           <i data-lucide="loader-2" class="w-4 h-4 text-sky-600 animate-spin shrink-0"></i>
@@ -298,67 +177,62 @@
         <span id="pdfProgressPct" class="text-xs font-bold text-sky-700 shrink-0">0%</span>
       </div>
 
-      <!-- Grouped Respondents List -->
+      <div id="emptyGroupsState" class="hidden"></div>
+
+      <!-- Grouped Respondents Bar & Collapsible List -->
       <div class="space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
           <div class="flex items-center gap-2">
-            <h3 class="text-sm font-bold text-slate-800">그룹핑 결과 (응답자 세트)</h3>
-            <span id="groupsSummaryBadge" class="px-2 py-0.5 text-xs font-semibold bg-slate-200 text-slate-700 rounded-full">0세트 · 총 0장</span>
+            <span class="text-xs font-bold text-slate-700">묶인 설문 세트</span>
+            <span id="groupsSummaryBadge" class="px-2 py-0.5 text-xs font-semibold bg-slate-100 text-slate-700 rounded-full">0세트 · 총 0장</span>
+            <span id="groupCountBadge" class="hidden">0</span>
           </div>
-          <button onclick="clearAllFiles()" id="clearFilesBtn" class="hidden text-xs font-semibold text-rose-600 hover:text-rose-700 hover:underline">전체 초기화</button>
+          <button onclick="clearAllFiles()" id="clearFilesBtn" class="hidden text-xs font-semibold text-rose-600 hover:text-rose-700 hover:underline">전체 비우기</button>
         </div>
 
-        <div id="emptyGroupsState" class="bg-white border border-slate-200 rounded-xl p-10 text-center shadow-sm">
-          <p class="text-sm text-slate-400">업로드된 파일이 없습니다. 위 영역에 설문지 스캔 PDF나 이미지를 올려 주세요.</p>
-        </div>
-
-        <div id="groupsContainer" class="space-y-3">
+        <div id="groupsContainer" class="space-y-2.5 max-h-96 overflow-y-auto pr-1">
           <!-- Rendered by JS -->
         </div>
       </div>
 
       <!-- Progress Bar -->
-      <div id="processingPanel" class="hidden bg-white border border-brand-200 rounded-xl p-5 shadow-sm space-y-3">
-        <div class="flex items-center justify-between text-sm">
+      <div id="processingPanel" class="hidden bg-brand-50/50 border border-brand-200 rounded-xl p-4 space-y-2.5">
+        <div class="flex items-center justify-between text-xs sm:text-sm">
           <div class="flex items-center gap-2 font-semibold text-brand-700">
             <i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i>
-            <span id="processingStatusText">Jev AI 일괄 분류 실행 중...</span>
+            <span id="processingStatusText">AI 자동 분류 실행 중...</span>
           </div>
           <span id="processingPercentText" class="font-mono font-bold text-brand-700">0%</span>
         </div>
-        <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+        <div class="w-full h-2 bg-white rounded-full overflow-hidden border border-brand-100">
           <div id="processingBar" class="h-full bg-brand-600 rounded-full transition-all duration-300" style="width: 0%"></div>
         </div>
       </div>
 
       <!-- Execute Bar -->
-      <div class="flex justify-end gap-2">
-        <button onclick="abortBatchClassification()" id="abortClassifyBtn" class="hidden inline-flex items-center justify-center gap-1.5 px-4 py-3 text-sm font-bold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl hover:bg-rose-100 transition-colors">
+      <div class="flex items-center justify-end gap-2 pt-1">
+        <button onclick="abortBatchClassification()" id="abortClassifyBtn" class="hidden inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-bold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl hover:bg-rose-100 transition-colors">
           <span>중단 (여기까지 저장)</span>
         </button>
-        <button onclick="startBatchClassification()" id="startClassifyBtn" class="inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-bold text-white bg-brand-600 rounded-xl hover:bg-brand-700 disabled:bg-slate-300 disabled:cursor-not-allowed transition-colors shadow-sm" disabled>
+        <button onclick="startBatchClassification()" id="startClassifyBtn" class="inline-flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-bold text-white bg-brand-600 rounded-xl hover:bg-brand-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed transition-colors shadow-sm" disabled>
           <i data-lucide="play" class="w-4 h-4 fill-current"></i>
-          <span>Jev AI 일괄 분류 실행</span>
+          <span>분류 시작</span>
         </button>
       </div>
     </section>
 
-    <!-- ==================== TAB 3: 결과 및 검수 대시보드 ==================== -->
-    <section id="tab3" class="hidden fade-in space-y-6">
-      <!-- Empty State -->
-      <div id="emptyResultsState" class="bg-white border border-slate-200 rounded-2xl p-12 text-center shadow-sm">
-        <div class="mx-auto w-14 h-14 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mb-4">
-          <i data-lucide="clipboard-list" class="w-7 h-7"></i>
-        </div>
-        <h3 class="text-base font-bold text-slate-900">아직 분류된 설문 결과가 없습니다</h3>
-        <p class="text-sm text-slate-500 mt-1 mb-5">업로드 탭에서 다중 페이지 설문 세트를 올리고 일괄 분류를 실행해 보세요.</p>
-        <button onclick="switchTab(2)" class="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-brand-600 rounded-lg hover:bg-brand-700 transition-colors">
-          업로드 & 그룹핑으로 이동
-        </button>
-      </div>
+    <!-- ==================== SECTION 2: 결과 및 검수 대시보드 ==================== -->
+    <section id="workspaceResultsSection" class="space-y-5">
+      <div id="emptyResultsState" class="hidden"></div>
 
       <!-- Dashboard Content -->
       <div id="dashboardContent" class="hidden space-y-5">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <h2 class="text-base sm:text-lg font-bold text-slate-900 tracking-tight">분류 결과 및 검수</h2>
+            <span id="resultCountBadge" class="px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-200 text-slate-700">0</span>
+          </div>
+        </div>
         <!-- KPI Cards -->
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
@@ -431,6 +305,70 @@
       </div>
     </section>
   </main>
+
+  <!-- ==================== TEMPLATE MANAGEMENT MODAL ==================== -->
+  <div id="templateModal" class="hidden fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-2 sm:p-5" onclick="if(event.target === this) closeTemplateModal()">
+    <div class="bg-[#F7F7F5] w-full max-w-5xl h-[88vh] rounded-2xl shadow-2xl border border-slate-200/80 flex flex-col overflow-hidden fade-in">
+      <!-- Modal Header -->
+      <div class="px-5 py-4 bg-white border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div>
+          <h3 class="text-base font-bold text-slate-900">설문 양식 설정</h3>
+          <p class="text-xs text-slate-500 mt-0.5">양식을 불러오거나 스캔 PDF로 새 양식을 자동 생성할 수 있습니다.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="autoExtractTemplateBtn" onclick="triggerAutoExtractTemplate()" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-brand-700 bg-brand-50 border border-brand-200 rounded-lg hover:bg-brand-100 transition-colors">
+            <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+            AI 양식 자동 생성
+          </button>
+          <input type="file" id="templateExtractInput" accept="image/png,image/jpeg,image/webp,.pdf" multiple class="hidden" onchange="handleAutoExtractTemplateFiles(event)" />
+          <div class="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+            <button onclick="saveTemplateJson()" class="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-white rounded-md transition-all">저장</button>
+            <button onclick="triggerLoadTemplate()" class="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-white rounded-md transition-all">불러오기</button>
+          </div>
+          <input type="file" id="templateFileInput" accept=".json,application/json" class="hidden" onchange="loadTemplateJson(event)" />
+          <button onclick="addQuestion()" class="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors">
+            <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+            문항 추가
+          </button>
+          <button onclick="closeTemplateModal()" class="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg ml-1">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Modal Body -->
+      <div class="flex-1 overflow-y-auto p-5 space-y-4">
+        <div class="bg-white border border-slate-200/90 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h4 class="text-xs sm:text-sm font-bold text-slate-900">설문 1세트당 총 페이지 수</h4>
+            <p class="text-[11px] text-slate-500">응답자 1명의 설문지가 몇 장인지 지정합니다.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button onclick="setTotalPages(state.totalPages - 1)" class="w-8 h-8 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 flex items-center justify-center font-bold text-slate-700">-</button>
+            <div id="totalPagesDropdown" class="w-32"></div>
+            <button onclick="setTotalPages(state.totalPages + 1)" class="w-8 h-8 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 flex items-center justify-center font-bold text-slate-700">+</button>
+          </div>
+        </div>
+
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 flex-wrap" id="questionPageFilterBar"></div>
+          <div class="flex items-center gap-2 shrink-0">
+            <span id="questionCountLabel" class="text-xs font-medium text-slate-500">총 5개 문항</span>
+            <button type="button" onclick="toggleAllQuestionsExpand()" id="toggleAllExpandBtn" class="px-2.5 py-1 text-[11px] font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50">모두 펼치기</button>
+          </div>
+        </div>
+
+        <div id="questionsList" class="space-y-2"></div>
+        <pre id="payloadJsonContent" class="hidden"></pre>
+      </div>
+
+      <!-- Modal Footer -->
+      <div class="px-5 py-3 bg-white border-t border-slate-200/80 flex items-center justify-between shrink-0">
+        <button onclick="resetDefaultQuestions()" class="text-xs font-medium text-slate-500 hover:text-slate-900">기본 예시로 초기화</button>
+        <button onclick="closeTemplateModal()" class="px-4 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-lg">완료</button>
+      </div>
+    </div>
+  </div>
 
   <!-- ==================== SETTINGS MODAL ==================== -->
   <div id="settingsModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
@@ -873,24 +811,37 @@
       }, 2400);
     }
 
-    // ---- Tab Switching ----
+    // ---- Workspace Navigation & Template Modal ----
+    function openTemplateModal() {
+      document.getElementById('templateModal').classList.remove('hidden');
+      lucide.createIcons();
+    }
+
+    function closeTemplateModal() {
+      document.getElementById('templateModal').classList.add('hidden');
+    }
+
+    function updateHeaderTemplateSummary() {
+      const el = document.getElementById('headerTemplateSummary');
+      if (el) el.textContent = `양식: ${state.totalPages}p · ${state.questions.length}문항`;
+    }
+
     function switchTab(tabNum) {
       state.currentTab = tabNum;
-      [1, 2, 3].forEach(n => {
-        document.getElementById(`tab${n}`).classList.toggle('hidden', n !== tabNum);
-        const btn = document.getElementById(`tabBtn${n}`);
-        const num = btn.querySelector('.step-num');
-        if (n === tabNum) {
-          btn.className = 'tab-btn flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all whitespace-nowrap bg-white text-brand-700 shadow-sm border border-slate-200/80';
-          num.className = 'step-num w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold bg-brand-600 text-white';
-        } else {
-          btn.className = 'tab-btn flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-medium transition-all whitespace-nowrap text-slate-600 hover:bg-slate-200/60 border border-transparent';
-          num.className = 'step-num w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold bg-slate-200 text-slate-600';
-        }
-      });
-      if (tabNum === 1) updatePayloadPreview();
-      if (tabNum === 2) { updateGroupingModeUI(); regroupFiles(); }
-      if (tabNum === 3) renderDashboard();
+      if (tabNum === 1) {
+        openTemplateModal();
+        return;
+      }
+      closeTemplateModal();
+      if (tabNum === 2) {
+        updateGroupingModeUI();
+        regroupFiles();
+      }
+      if (tabNum === 3) {
+        renderDashboard();
+        const resEl = document.getElementById('workspaceResultsSection');
+        if (resEl) resEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
       lucide.createIcons();
     }
 
@@ -1216,6 +1167,7 @@
 
       lucide.createIcons();
       updatePayloadPreview();
+      updateHeaderTemplateSummary();
     }
 
     function expandOptionRanges(rawStr) {
@@ -3294,9 +3246,10 @@
       renderGroupingModeDropdown();
       renderQuestions();
       updateGroupingModeUI();
-      switchTab(1);
+      switchTab(2);
       lucide.createIcons();
       restoreFromLocal();
+      renderDashboard();
     });
   </script>
 </body>
