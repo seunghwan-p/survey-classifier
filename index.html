@@ -1583,10 +1583,10 @@
           },
           {
             value: 'fixed',
-            label: `고정 페이지 수 분할 (${state.totalPages}장씩)`,
+            label: `이름순 고정 분할 (${state.totalPages}장씩)`,
             icon: 'layers',
             iconClass: 'text-emerald-600',
-            desc: `업로드 순서대로 ${state.totalPages}장씩 자동 묶기`,
+            desc: `파일 이름 숫자순으로 정렬해 ${state.totalPages}장씩 자동 묶기`,
           },
         ],
         onChange: (val) => setGroupingMode(val),
@@ -1627,8 +1627,9 @@
     }
 
     async function handleIncomingFiles(fileList) {
-      const imgFiles = fileList.filter(f => ['image/png', 'image/jpeg', 'image/jpg'].includes(f.type));
-      const pdfFiles = fileList.filter(f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
+      const sortByNameNumeric = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+      const imgFiles = fileList.filter(f => ['image/png', 'image/jpeg', 'image/jpg'].includes(f.type)).sort(sortByNameNumeric);
+      const pdfFiles = fileList.filter(f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name)).sort(sortByNameNumeric);
 
       if (!imgFiles.length && !pdfFiles.length) {
         showToast('PNG, JPG 이미지 또는 PDF 파일만 업로드할 수 있습니다.', 'warning');
@@ -1636,25 +1637,21 @@
       }
 
       if (imgFiles.length) {
-        await new Promise((resolve) => {
-          let loaded = 0;
-          imgFiles.forEach(file => {
-            const reader = new FileReader();
-            reader.onload = ev => {
-              state.files.push({
-                id: 'f_' + Math.random().toString(36).slice(2, 9),
-                name: file.name,
-                size: formatBytes(file.size),
-                dataUrl: ev.target.result,
-                rotation: 0,
-                isSample: false,
-              });
-              loaded++;
-              if (loaded === imgFiles.length) resolve();
-            };
-            reader.readAsDataURL(file);
-          });
-        });
+        const loadedImgs = await Promise.all(imgFiles.map(file => new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = ev => {
+            resolve({
+              id: 'f_' + Math.random().toString(36).slice(2, 9),
+              name: file.name,
+              size: formatBytes(file.size),
+              dataUrl: ev.target.result,
+              rotation: 0,
+              isSample: false,
+            });
+          };
+          reader.readAsDataURL(file);
+        })));
+        state.files.push(...loadedImgs);
       }
 
       if (pdfFiles.length) {
@@ -1752,6 +1749,10 @@
           groupsMap.get(rid).push({ pageNum: parsed.pageNum, file: f });
         });
       } else {
+        const hasBlank = state.files.some(f => f.isBlankPlaceholder);
+        if (!hasBlank) {
+          state.files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+        }
         const n = state.totalPages;
         state.files.forEach((f, idx) => {
           const groupIdx = Math.floor(idx / n) + 1;
