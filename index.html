@@ -2096,11 +2096,18 @@
       return canvas.toDataURL('image/png');
     }
 
+    const CONTRASTIVE_CRITERIA = {
+      '미체크': '어떤 보기에도 동그라미·체크(✓·V)·빗금 표시가 전혀 없는 완전 빈칸. 인쇄된 글자나 숫자 위에 작게 겹쳐 그린 표시가 있으면 미체크가 아님',
+      '중복체크': '서로 다른 2개 이상의 보기에 동시에 체크·동그라미 표시가 되어 있는 경우. 1개만 표시돼 있거나 지운 흔적만 있으면 중복체크가 아님',
+      '미작성': "입력 칸이 완전히 비어 있거나 가로선(-)만 있는 경우. '0' 등 숫자가 적혀 있으면 미작성이 아님",
+      '판독불가': '숫자가 적혀 있으나 지워졌거나 심하게 뭉개져 0~9 중 어느 숫자인지 도저히 읽을 수 없는 경우. 흐려도 숫자가 보이면 판독불가가 아님',
+    };
+
     function optionsArrayToDict(arr) {
       const obj = {};
       arr.forEach(item => {
         const key = String(item);
-        obj[key] = key;
+        obj[key] = CONTRASTIVE_CRITERIA[key] || key;
       });
       return obj;
     }
