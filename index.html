@@ -2108,6 +2108,31 @@
       }
     }
 
+    async function callClaudeReadPhone(file, cropMode = 'full', hint = '') {
+      const endpoint = (state.settings.apiEndpoint || '').trim().replace(/\/+$/, '');
+      if (!endpoint || endpoint === 'https://api.typesafe.ai/v1/classify') return null;
+      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1280, cropMode);
+      const res = await fetch(`${endpoint}/read-phone`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(state.settings.accessPin && state.settings.accessPin.trim()
+            ? { 'X-Access-Pin': state.settings.accessPin.trim() }
+            : {}),
+        },
+        body: JSON.stringify({
+          image: { media_type: `image/${format || 'jpeg'}`, data: base64Data },
+          hint,
+        }),
+        signal: AbortSignal.timeout(25000),
+      });
+      if (!res.ok) return null;
+      const data = await res.json().catch(() => null);
+      if (!data || !data.ok) return null;
+      const conf01 = Math.max(0, Math.min(1, (Number(data.confidence) || 0) / 100));
+      return { phone: String(data.phone || '판독불가'), confidence: conf01 };
+    }
+
     async function callJevApiForPage(file, pageNum, pageQs, maxRetries = 2) {
       const croppedPhoneQs = pageQs.filter(q => q.type === 'phone' && q.phoneCrop && q.phoneCrop !== 'full');
       if (croppedPhoneQs.length === 0) {
@@ -2201,7 +2226,7 @@
               }
               try {
                 const apiResult = await callJevApiForPage(file, pNum, pageQs);
-                pageQs.forEach(q => {
+                for (const q of pageQs) {
                   if (q.type === 'phone') {
                     const digits = [];
                     let minConf = 1;
@@ -2230,13 +2255,36 @@
                       }
                     }
                     let phoneVal = `010-${digits.slice(0, 4).join('')}-${digits.slice(4, 8).join('')}`;
+                    let finalConf = isNaN(minConf) ? 0 : minConf;
+                    let phoneNeedsReview = false;
                     if (blankCount >= 6) {
                       phoneVal = '미작성';
-                    } else if (hasUnknown || blankCount > 0 || minConf < state.settings.choiceThreshold) {
-                      hasReviewIssue = true;
+                      if (finalConf < state.settings.choiceThreshold) phoneNeedsReview = true;
+                    } else if (hasUnknown || blankCount > 0 || finalConf < state.settings.choiceThreshold) {
+                      phoneNeedsReview = true;
                     }
-                    answers[q.id] = { value: phoneVal, confidence: isNaN(minConf) ? 0 : minConf, page: pNum };
-                    return;
+
+                    // 1차 Jev 판독 실패/저신뢰도 건만 Claude(/read-phone) 2차 폴백
+                    if (phoneNeedsReview && isWorkerProxy) {
+                      try {
+                        const fallback = await callClaudeReadPhone(file, q.phoneCrop || 'full', q.hint || '');
+                        if (fallback && fallback.phone) {
+                          phoneVal = fallback.phone;
+                          finalConf = fallback.confidence;
+                          phoneNeedsReview = (
+                            phoneVal.includes('?') ||
+                            phoneVal === '판독불가' ||
+                            finalConf < state.settings.choiceThreshold
+                          );
+                        }
+                      } catch (e) {
+                        // 폴백 실패 시 기존 Jev 결과 유지
+                      }
+                    }
+
+                    if (phoneNeedsReview) hasReviewIssue = true;
+                    answers[q.id] = { value: phoneVal, confidence: finalConf, page: pNum };
+                    continue;
                   }
                   if (q.type === 'age' || q.type === 'number') {
                     const rawT = apiResult[`${q.id}__tens`];
@@ -2269,7 +2317,7 @@
                       hasReviewIssue = true;
                     }
                     answers[q.id] = { value: numVal, confidence: minConf, page: pNum };
-                    return;
+                    continue;
                   }
                   if (q.type === 'choice' && q.multiSelect && q.options.length > 0 && q.options.length <= 20) {
                     const selected = [];
@@ -2299,7 +2347,7 @@
                       hasReviewIssue = true;
                     }
                     answers[q.id] = { value: multiVal, confidence: isNaN(finalConf) ? 0 : finalConf, page: pNum };
-                    return;
+                    continue;
                   }
                   const raw = apiResult[q.id];
                   let val = '판독불가';
@@ -2322,7 +2370,7 @@
                     }
                   }
                   answers[q.id] = { value: String(val), confidence: isNaN(conf) ? 0 : conf, page: pNum };
-                });
+                }
               } catch (err) {
                 apiErrorCount++;
                 if (!firstErrorMsg) firstErrorMsg = err.message;
