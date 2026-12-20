@@ -1314,7 +1314,7 @@
               r.onerror = () => rej(new Error(`${f.name} 읽기 실패`));
               r.readAsDataURL(f);
             });
-            const { format, base64Data } = await prepareImageForApi(dataUrl, 1280, 'full');
+            const { format, base64Data } = await prepareImageForApi(dataUrl, 1280);
             pages.push({ page: pages.length + 1, media_type: `image/${format === 'jpg' ? 'jpeg' : format}`, data: base64Data });
           }
           if (pages.length >= 20) break;
@@ -1384,7 +1384,6 @@
             options: Array.isArray(q.options) ? q.options.map(String) : [],
             detectAnomaly: typeof q.detectAnomaly === 'boolean' ? q.detectAnomaly : true,
             multiSelect: Boolean(q.multiSelect),
-            ...(q.phoneCrop ? { phoneCrop: q.phoneCrop } : {}),
             ...(q.prompt ? { prompt: String(q.prompt) } : {}),
             ...(q.hint ? { hint: String(q.hint) } : {}),
           });
@@ -1448,12 +1447,6 @@
         return;
       } else if (field === 'id') {
         state.questions[idx].id = value.trim() || `q${idx + 1}`;
-      } else if (field === 'phoneCrop') {
-        state.questions[idx].phoneCrop = value;
-        renderQuestions();
-        updatePayloadPreview();
-        saveMetaToLocal();
-        return;
       } else {
         state.questions[idx][field] = value;
       }
@@ -2178,33 +2171,28 @@
       return questionsObj;
     }
 
-    // ---- Helper: Resize/crop images for TypeSafe API (max 1280px, optional vertical crop) ----
-    function prepareImageForApi(dataUrl, maxDim = 1280, cropMode = 'full') {
+    // ---- Helper: Resize images for API (max 1280px / 1600px) ----
+    function prepareImageForApi(dataUrl, maxDim = 1280) {
       return new Promise((resolve) => {
         const img = new Image();
         img.onload = () => {
           const w = img.naturalWidth || img.width;
           const h = img.naturalHeight || img.height;
-          let sy = 0, sh = h;
-          if (cropMode === 'top') { sy = 0; sh = Math.round(h * 0.45); }
-          else if (cropMode === 'middle') { sy = Math.round(h * 0.28); sh = Math.round(h * 0.44); }
-          else if (cropMode === 'bottom') { sy = Math.round(h * 0.55); sh = h - sy; }
-
-          if (cropMode === 'full' && w <= maxDim && h <= maxDim) {
+          if (w <= maxDim && h <= maxDim) {
             const mimeMatch = dataUrl.match(/^data:image\/(png|jpe?g);base64,/i);
             const format = mimeMatch ? (mimeMatch[1].toLowerCase() === 'jpg' ? 'jpeg' : mimeMatch[1].toLowerCase()) : 'png';
             const base64Data = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
             resolve({ format, base64Data });
             return;
           }
-          const scale = Math.min(1.5, maxDim / Math.max(w, sh));
+          const scale = Math.min(1.5, maxDim / Math.max(w, h));
           const nw = Math.round(w * scale);
-          const nh = Math.round(sh * scale);
+          const nh = Math.round(h * scale);
           const canvas = document.createElement('canvas');
           canvas.width = nw;
           canvas.height = nh;
           const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, sy, w, sh, 0, 0, nw, nh);
+          ctx.drawImage(img, 0, 0, w, h, 0, 0, nw, nh);
           const resizedUrl = canvas.toDataURL('image/jpeg', 0.90);
           resolve({ format: 'jpeg', base64Data: resizedUrl.split(',')[1] });
         };
@@ -2218,10 +2206,10 @@
       });
     }
 
-    // ---- Real API Call for One Page (with retry & optional phone crop split) ----
-    async function callJevApiSingle(file, pageNum, qsList, cropMode = 'full', maxRetries = 2) {
-      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1280, cropMode);
-      const assetKey = `survey_page_${pageNum}_${cropMode}`;
+    // ---- Real API Call for One Page (with retry) ----
+    async function callJevApiSingle(file, pageNum, qsList, maxRetries = 2) {
+      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1280);
+      const assetKey = `survey_page_${pageNum}`;
       const payload = {
         model: state.settings.model,
         state: `설문지 ${pageNum}페이지 이미지: ${assetKey}`,
@@ -2280,10 +2268,10 @@
       }
     }
 
-    async function callClaudeReadPhone(file, cropMode = 'full', hint = '') {
+    async function callClaudeReadPhone(file, hint = '') {
       const endpoint = (state.settings.apiEndpoint || '').trim().replace(/\/+$/, '');
       if (!endpoint || endpoint === 'https://api.typesafe.ai/v1/classify') return null;
-      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1600, cropMode);
+      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1600);
       const res = await fetch(`${endpoint}/read-phone`, {
         method: 'POST',
         headers: {
@@ -2306,7 +2294,7 @@
     }
 
     async function callJevApiForPage(file, pageNum, pageQs, maxRetries = 2) {
-      return callJevApiSingle(file, pageNum, pageQs, 'full', maxRetries);
+      return callJevApiSingle(file, pageNum, pageQs, maxRetries);
     }
 
     let batchAborted = false;
@@ -2422,7 +2410,7 @@
                     // 1차 Jev 판독 실패/저신뢰도 건만 Claude(/read-phone) 2차 폴백 (항상 페이지 전체 1600px 전달)
                     if (phoneNeedsReview && isWorkerProxy) {
                       try {
-                        const fallback = await callClaudeReadPhone(file, 'full', q.hint || '');
+                        const fallback = await callClaudeReadPhone(file, q.hint || '');
                         if (fallback && fallback.phone) {
                           phoneVal = fallback.phone;
                           finalConf = fallback.confidence;
