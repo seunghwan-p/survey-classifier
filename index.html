@@ -187,7 +187,13 @@
             <span id="groupsSummaryBadge" class="px-2 py-0.5 text-xs font-semibold bg-slate-100 text-slate-700 rounded-full">0세트 · 총 0장</span>
             <span id="groupCountBadge" class="hidden">0</span>
           </div>
-          <button onclick="clearAllFiles()" id="clearFilesBtn" class="hidden text-xs font-semibold text-rose-600 hover:text-rose-700 hover:underline">전체 비우기</button>
+          <div class="flex items-center gap-3">
+            <button onclick="openFirstPageGridModal()" id="openFirstPageGridBtn" class="hidden inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-brand-700 bg-brand-50 border border-brand-200 rounded-lg hover:bg-brand-100 transition-colors">
+              <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i>
+              <span>1p 모아보기 (밀림 점검)</span>
+            </button>
+            <button onclick="clearAllFiles()" id="clearFilesBtn" class="hidden text-xs font-semibold text-rose-600 hover:text-rose-700 hover:underline">전체 비우기</button>
+          </div>
         </div>
 
         <div id="groupsContainer" class="space-y-2.5 max-h-96 overflow-y-auto pr-1">
@@ -305,6 +311,41 @@
       </div>
     </section>
   </main>
+
+  <!-- ==================== 1P GRID & SHIFT CORRECTION MODAL ==================== -->
+  <div id="firstPageGridModal" class="hidden fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-2 sm:p-5" onclick="if(event.target === this) closeFirstPageGridModal()">
+    <div class="bg-[#F7F7F5] w-full max-w-6xl h-[90vh] rounded-2xl shadow-2xl border border-slate-200/80 flex flex-col overflow-hidden fade-in">
+      <div class="px-5 py-4 bg-white border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div>
+          <div class="flex items-center gap-2">
+            <h2 class="text-base font-bold text-slate-900">1페이지 모아보기 · 밀림 점검</h2>
+            <span id="firstPageGridCountBadge" class="px-2 py-0.5 text-xs font-semibold bg-slate-100 text-slate-700 rounded-full">0세트</span>
+          </div>
+          <p class="text-xs text-slate-500 mt-0.5">각 세트의 1p 자리 이미지만 모아서 보여줍니다. 1p가 아닌 페이지가 보이면 그 세트를 펼쳐 빈 페이지를 끼워 넣거나 빼세요.</p>
+        </div>
+        <button onclick="closeFirstPageGridModal()" class="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors" title="닫기">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- Selected Group 8-page Detail Panel -->
+      <div id="selectedGroupDetailPanel" class="hidden bg-white border-b border-slate-200 px-5 py-4 shrink-0 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span id="selectedGroupDetailTitle" class="text-sm font-bold font-mono text-slate-900">R-001</span>
+            <span class="text-xs text-slate-500">빠진 페이지 바로 다음 이미지에서 <strong class="text-brand-700">+ 앞에 빈 페이지</strong>를 누르면 뒤쪽 세트가 한 칸씩 밀려 제자리를 찾습니다.</span>
+          </div>
+          <button onclick="selectInspectGroup(null)" class="text-xs font-semibold text-slate-500 hover:text-slate-800 px-2.5 py-1 rounded-lg hover:bg-slate-100">접기</button>
+        </div>
+        <div id="selectedGroupDetailPages" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 max-h-[34vh] overflow-y-auto pr-1"></div>
+      </div>
+
+      <!-- All Groups 1p Grid -->
+      <div class="flex-1 overflow-y-auto p-5">
+        <div id="firstPageGridContainer" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5"></div>
+      </div>
+    </div>
+  </div>
 
   <!-- ==================== TEMPLATE MANAGEMENT MODAL ==================== -->
   <div id="templateModal" class="hidden fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-2 sm:p-5" onclick="if(event.target === this) closeTemplateModal()">
@@ -1745,7 +1786,7 @@
       const groups = [];
       groupsMap.forEach((pages, respondentId) => {
         pages.sort((a, b) => a.pageNum - b.pageNum);
-        const presentNums = new Set(pages.map(p => p.pageNum));
+        const presentNums = new Set(pages.filter(p => !p.file.isBlankPlaceholder).map(p => p.pageNum));
         const missingPages = [];
         for (let p = 1; p <= state.totalPages; p++) {
           if (!presentNums.has(p)) missingPages.push(p);
@@ -1759,25 +1800,33 @@
 
     function renderGroups() {
       const count = state.groups.length;
-      const totalFiles = state.files.length;
+      const realTotalFiles = state.files.filter(f => !f.isBlankPlaceholder).length;
 
-      document.getElementById('groupsSummaryBadge').textContent = `${count}세트 · 총 ${totalFiles}장`;
+      document.getElementById('groupsSummaryBadge').textContent = `${count}세트 · 총 ${realTotalFiles}장`;
       const navBadge = document.getElementById('groupCountBadge');
       navBadge.textContent = count;
       navBadge.classList.toggle('hidden', count === 0);
 
       document.getElementById('emptyGroupsState').classList.toggle('hidden', count > 0);
-      document.getElementById('clearFilesBtn').classList.toggle('hidden', totalFiles === 0);
+      document.getElementById('clearFilesBtn').classList.toggle('hidden', state.files.length === 0);
+      const gridBtn = document.getElementById('openFirstPageGridBtn');
+      if (gridBtn) gridBtn.classList.toggle('hidden', count === 0);
       document.getElementById('startClassifyBtn').disabled = count === 0;
 
       const container = document.getElementById('groupsContainer');
-      container.innerHTML = state.groups.map(g => {
+      container.innerHTML = state.groups.map((g, gIdx) => {
+        const realPagesCount = g.pages.filter(p => !p.file.isBlankPlaceholder).length;
         const isMissing = g.missingPages.length > 0;
         const badgeHtml = isMissing
           ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200"><i data-lucide="alert-circle" class="w-3 h-3"></i>${g.missingPages.map(p => p + 'p').join(', ')} 누락</span>`
-          : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200"><i data-lucide="check" class="w-3 h-3"></i>${g.pages.length}/${state.totalPages}장 일치</span>`;
+          : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200"><i data-lucide="check" class="w-3 h-3"></i>${realPagesCount}/${state.totalPages}장 일치</span>`;
 
-        const pageBadgesHtml = g.pages.map(p => `
+        const pageBadgesHtml = g.pages.map(p => p.file.isBlankPlaceholder ? `
+          <span class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-rose-50 border border-rose-200 text-rose-700">
+            <span class="font-bold">${p.pageNum}p</span>
+            <span>빈 페이지(누락)</span>
+          </span>
+        ` : `
           <span class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-slate-50 border border-slate-200 text-slate-700" title="${escapeHtml(p.file.name)} (${escapeHtml(p.file.size)})">
             <span class="font-bold text-slate-900">${p.pageNum}p</span>
             <span class="max-w-[110px] truncate text-slate-400">${escapeHtml(p.file.name)}</span>
@@ -1791,11 +1840,142 @@
                 <span class="text-sm font-bold font-mono text-slate-900">${escapeHtml(g.respondentId)}</span>
                 ${badgeHtml}
               </div>
-              <span class="text-xs text-slate-400">총 ${g.pages.length}장 묶임</span>
+              <div class="flex items-center gap-2">
+                <button onclick="openFirstPageGridModal(${gIdx})" class="text-[11px] font-semibold text-brand-700 hover:underline">페이지 보정</button>
+                <span class="text-xs text-slate-400">총 ${realPagesCount}장 묶임</span>
+              </div>
             </div>
             <div class="flex flex-wrap items-center gap-1.5">
               ${pageBadgesHtml}
             </div>
+          </div>
+        `;
+      }).join('');
+      lucide.createIcons();
+    }
+
+    let selectedInspectGroupIdx = null;
+
+    function openFirstPageGridModal(focusGroupIdx = null) {
+      if (focusGroupIdx !== null && focusGroupIdx !== undefined) {
+        selectedInspectGroupIdx = focusGroupIdx;
+      } else if (selectedInspectGroupIdx !== null && selectedInspectGroupIdx >= state.groups.length) {
+        selectedInspectGroupIdx = null;
+      }
+      document.getElementById('firstPageGridModal').classList.remove('hidden');
+      renderFirstPageGrid();
+    }
+
+    function closeFirstPageGridModal() {
+      document.getElementById('firstPageGridModal').classList.add('hidden');
+    }
+
+    function selectInspectGroup(groupIdx) {
+      selectedInspectGroupIdx = groupIdx;
+      renderFirstPageGrid();
+    }
+
+    function insertBlankPageBefore(fileId) {
+      if (state.groupingMode !== 'fixed') {
+        showToast('빈 페이지 끼워 넣기는 고정 페이지 수 분할 모드에서 동작합니다.', 'warning');
+        return;
+      }
+      const idx = state.files.findIndex(f => f.id === fileId);
+      if (idx === -1) return;
+      state.files.splice(idx, 0, {
+        id: 'blank_' + Math.random().toString(36).slice(2, 9),
+        name: '빈 페이지 (누락)',
+        size: '0 B',
+        dataUrl: '',
+        rotation: 0,
+        isSample: false,
+        isBlankPlaceholder: true,
+      });
+      regroupFiles();
+      saveFilesToIndexedDB();
+      renderFirstPageGrid();
+      showToast('빈 페이지를 끼워 넣어 뒤쪽 세트를 한 칸씩 맞췄습니다.', 'success');
+    }
+
+    function removeUploadedPage(fileId) {
+      const idx = state.files.findIndex(f => f.id === fileId);
+      if (idx === -1) return;
+      state.files.splice(idx, 1);
+      regroupFiles();
+      saveFilesToIndexedDB();
+      if (selectedInspectGroupIdx !== null && selectedInspectGroupIdx >= state.groups.length) {
+        selectedInspectGroupIdx = state.groups.length ? state.groups.length - 1 : null;
+      }
+      renderFirstPageGrid();
+      showToast('선택한 페이지를 빼고 뒤쪽 세트를 한 칸씩 당겼습니다.', 'info');
+    }
+
+    function renderFirstPageGrid() {
+      const badge = document.getElementById('firstPageGridCountBadge');
+      if (badge) badge.textContent = `${state.groups.length}세트`;
+
+      const detailPanel = document.getElementById('selectedGroupDetailPanel');
+      const detailTitle = document.getElementById('selectedGroupDetailTitle');
+      const detailPages = document.getElementById('selectedGroupDetailPages');
+
+      if (selectedInspectGroupIdx !== null && state.groups[selectedInspectGroupIdx]) {
+        const sg = state.groups[selectedInspectGroupIdx];
+        detailPanel.classList.remove('hidden');
+        detailTitle.textContent = `${sg.respondentId} (1~${state.totalPages}p)`;
+        detailPages.innerHTML = sg.pages.map(p => {
+          if (p.file.isBlankPlaceholder) {
+            return `
+              <div class="bg-rose-50/70 border border-rose-200 rounded-xl p-2 flex flex-col justify-between gap-2">
+                <div class="flex items-center justify-between text-[11px] font-bold text-rose-700">
+                  <span>${p.pageNum}p</span>
+                  <span>누락 칸</span>
+                </div>
+                <div class="aspect-[3/4] rounded-lg border border-dashed border-rose-300 bg-white/70 flex items-center justify-center text-[11px] font-semibold text-rose-500 text-center px-1">빈 페이지<br>(누락 처리)</div>
+                <button onclick="removeUploadedPage('${p.file.id}')" class="w-full py-1 text-[11px] font-semibold text-rose-700 bg-white border border-rose-200 rounded-lg hover:bg-rose-100 transition-colors">× 빈 칸 빼기</button>
+              </div>
+            `;
+          }
+          return `
+            <div class="bg-slate-50 border border-slate-200 rounded-xl p-2 flex flex-col justify-between gap-1.5">
+              <div class="flex items-center justify-between text-[11px] font-bold text-slate-800">
+                <span>${p.pageNum}p</span>
+                <span class="text-[10px] font-normal text-slate-400 truncate max-w-[70px]">${escapeHtml(p.file.name)}</span>
+              </div>
+              <div class="aspect-[3/4] rounded-lg overflow-hidden border border-slate-200 bg-white">
+                <img src="${p.file.dataUrl}" alt="${p.pageNum}p" class="w-full h-full object-cover object-top" />
+              </div>
+              <div class="grid grid-cols-1 gap-1">
+                <button onclick="insertBlankPageBefore('${p.file.id}')" class="w-full py-1 text-[10px] font-semibold text-brand-700 bg-brand-50 border border-brand-200 rounded-lg hover:bg-brand-100 transition-colors">+ 앞에 빈 페이지</button>
+                <button onclick="removeUploadedPage('${p.file.id}')" class="w-full py-1 text-[10px] font-semibold text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 transition-colors">× 이 장 빼기</button>
+              </div>
+            </div>
+          `;
+        }).join('');
+      } else {
+        detailPanel.classList.add('hidden');
+      }
+
+      const gridContainer = document.getElementById('firstPageGridContainer');
+      gridContainer.innerHTML = state.groups.map((g, idx) => {
+        const firstPage = g.pages.find(p => p.pageNum === 1) || g.pages[0];
+        const isSelected = selectedInspectGroupIdx === idx;
+        const isMissing = g.missingPages.length > 0;
+        const realPagesCount = g.pages.filter(p => !p.file.isBlankPlaceholder).length;
+
+        const thumbHtml = !firstPage
+          ? `<div class="aspect-[3/4] rounded-lg bg-slate-100 flex items-center justify-center text-xs text-slate-400">없음</div>`
+          : firstPage.file.isBlankPlaceholder
+            ? `<div class="aspect-[3/4] rounded-lg bg-rose-50 border border-dashed border-rose-300 flex items-center justify-center text-xs font-semibold text-rose-600">1p 누락 칸</div>`
+            : `<div class="aspect-[3/4] rounded-lg overflow-hidden border border-slate-200 bg-white"><img src="${firstPage.file.dataUrl}" alt="${escapeHtml(g.respondentId)} 1p" class="w-full h-full object-cover object-top" /></div>`;
+
+        return `
+          <div onclick="selectInspectGroup(${idx})" class="cursor-pointer bg-white border ${isSelected ? 'border-brand-600 ring-2 ring-brand-500/20' : isMissing ? 'border-rose-300' : 'border-slate-200'} rounded-xl p-2.5 shadow-sm hover:border-brand-400 transition-all flex flex-col gap-2">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-xs font-bold font-mono text-slate-900">${escapeHtml(g.respondentId)}</span>
+              <span class="px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${isMissing ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700'}">${realPagesCount}/${state.totalPages}장</span>
+            </div>
+            ${thumbHtml}
+            <span class="text-[11px] font-semibold text-center ${isSelected ? 'text-brand-700' : 'text-slate-600'}">${isSelected ? '위에서 8장 편집 중' : '눌러서 8장 펼치기'}</span>
           </div>
         `;
       }).join('');
@@ -2224,7 +2404,7 @@
             await Promise.all(chunk.map(async (pNum) => {
               const pageQs = state.questions.filter(q => q.page === pNum);
               const file = pagesMap[pNum];
-              if (!file) {
+              if (!file || file.isBlankPlaceholder) {
                 pageQs.forEach(q => {
                   answers[q.id] = { value: '페이지 누락', confidence: 0, page: pNum };
                 });
