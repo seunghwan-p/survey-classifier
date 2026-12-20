@@ -268,7 +268,7 @@
       <div class="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 class="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">다중 파일 업로드 & 페이지 그룹핑</h2>
-          <p class="text-xs sm:text-sm text-slate-500 mt-1">스캔 PDF나 이미지를 올리면 응답자별 세트로 묶어 주고, 첫 세트로 바로 AI 템플릿도 만들 수 있어요.</p>
+          <p class="text-xs sm:text-sm text-slate-500 mt-1">스캔 PDF나 이미지를 올리면 응답자별 세트로 묶어 주고, 회전 보정과 누락 페이지를 바로 점검할 수 있어요.</p>
         </div>
         <button onclick="loadSampleSurveySets()" class="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-600 bg-slate-50 border border-slate-200 rounded-xl hover:bg-slate-100 hover:text-slate-900 transition-colors shrink-0">
           <i data-lucide="sparkles" class="w-3.5 h-3.5 text-brand-600"></i>
@@ -311,12 +311,7 @@
             <h3 class="text-sm font-bold text-slate-800">그룹핑 결과 (응답자 세트)</h3>
             <span id="groupsSummaryBadge" class="px-2 py-0.5 text-xs font-semibold bg-slate-200 text-slate-700 rounded-full">0세트 · 총 0장</span>
           </div>
-          <div class="flex items-center gap-2.5">
-            <button type="button" onclick="extractTemplateFromFirstGroup()" id="extractFromFirstGroupBtn" class="hidden inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-violet-700 bg-violet-50 border border-violet-200 rounded-lg hover:bg-violet-100 transition-colors">
-              <i data-lucide="sparkles" class="w-3.5 h-3.5"></i> 첫 세트로 AI 템플릿 생성
-            </button>
-            <button onclick="clearAllFiles()" id="clearFilesBtn" class="hidden text-xs font-semibold text-rose-600 hover:text-rose-700 hover:underline">전체 초기화</button>
-          </div>
+          <button onclick="clearAllFiles()" id="clearFilesBtn" class="hidden text-xs font-semibold text-rose-600 hover:text-rose-700 hover:underline">전체 초기화</button>
         </div>
 
         <div id="emptyGroupsState" class="bg-white border border-slate-200 rounded-xl p-10 text-center shadow-sm">
@@ -1435,50 +1430,6 @@
       if (switchToSetup) switchTab(1);
     }
 
-    async function extractTemplateFromFirstGroup() {
-      if (!state.groups.length) return;
-      const firstGroup = state.groups[0];
-      const orderedFiles = [];
-      if (Array.isArray(firstGroup.pages)) {
-        firstGroup.pages
-          .slice()
-          .sort((a, b) => a.pageNum - b.pageNum)
-          .slice(0, 20)
-          .forEach(p => {
-            if (p && p.file && p.file.dataUrl) orderedFiles.push({ page: p.pageNum, file: p.file });
-          });
-      }
-      if (!orderedFiles.length) {
-        showToast('첫 세트에 분석할 이미지가 없습니다.', 'error');
-        return;
-      }
-
-      const btn = document.getElementById('extractFromFirstGroupBtn');
-      const prevHtml = btn ? btn.innerHTML : '';
-      if (btn) {
-        btn.disabled = true;
-        btn.innerHTML = '<i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i> AI 분석 중...';
-        lucide.createIcons();
-      }
-
-      try {
-        const pages = [];
-        for (const item of orderedFiles) {
-          const { format, base64Data } = await prepareImageForApi(item.file.dataUrl, 1280, 'full');
-          pages.push({ page: item.page, media_type: `image/${format || 'jpeg'}`, data: base64Data });
-        }
-        await runAiTemplateExtraction(pages, btn, true);
-      } catch (err) {
-        showToast(`AI 템플릿 생성 실패: ${err.message}`, 'error');
-      } finally {
-        if (btn) {
-          btn.disabled = false;
-          btn.innerHTML = prevHtml;
-          lucide.createIcons();
-        }
-      }
-    }
-
     function loadTemplateJson(event) {
       const file = event.target.files?.[0];
       if (!file) return;
@@ -1871,8 +1822,6 @@
 
       document.getElementById('emptyGroupsState').classList.toggle('hidden', count > 0);
       document.getElementById('clearFilesBtn').classList.toggle('hidden', totalFiles === 0);
-      const extractBtn = document.getElementById('extractFromFirstGroupBtn');
-      if (extractBtn) extractBtn.classList.toggle('hidden', state.groups.length === 0);
       document.getElementById('startClassifyBtn').disabled = count === 0;
 
       const container = document.getElementById('groupsContainer');
