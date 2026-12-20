@@ -1208,7 +1208,9 @@
     }
 
     async function handleAutoExtractTemplateFiles(event) {
-      const fileList = Array.from(event.target.files || []);
+      const fileList = Array.from(event.target.files || []).sort((a, b) =>
+        a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
+      );
       event.target.value = '';
       if (!fileList.length) return;
 
