@@ -28,11 +28,11 @@
           },
           colors: {
             brand: {
-              50: '#eef2ff',
-              100: '#e0e7ff',
-              500: '#6366f1',
-              600: '#4f46e5',
-              700: '#4338ca',
+              50: '#f0fdfa',
+              100: '#ccfbf1',
+              500: '#14b8a6',
+              600: '#0f766e',
+              700: '#115e59',
             }
           }
         }
@@ -54,7 +54,7 @@
       from { transform: translateX(100%); }
       to { transform: translateX(0); }
     }
-    input[type="range"] { accent-color: #2563eb; }
+    input[type="range"] { accent-color: #0f766e; }
 
     /* Enhanced Custom Dropdown Animations & Styling */
     .cd-menu {
@@ -82,7 +82,7 @@
     .cd-scroll::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
   </style>
 </head>
-<body class="bg-slate-50 text-slate-900 font-sans antialiased min-h-screen flex flex-col">
+<body class="bg-[#F7F7F5] text-slate-900 font-sans antialiased min-h-screen flex flex-col">
 
   <!-- Access Lock Screen Overlay -->
   <div id="lockScreenOverlay" class="fixed inset-0 z-[90] bg-slate-900/95 backdrop-blur-md flex items-center justify-center p-4">
@@ -265,15 +265,9 @@
 
     <!-- ==================== TAB 2: 다중 파일 업로드 & 그룹핑 ==================== -->
     <section id="tab2" class="hidden fade-in space-y-5">
-      <div class="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 class="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">다중 파일 업로드 & 페이지 그룹핑</h2>
-          <p class="text-xs sm:text-sm text-slate-500 mt-1">스캔 PDF나 이미지를 올리면 응답자별 세트로 묶어 주고, 회전 보정과 누락 페이지를 바로 점검할 수 있어요.</p>
-        </div>
-        <button onclick="loadSampleSurveySets()" class="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-600 bg-slate-50 border border-slate-200 rounded-xl hover:bg-slate-100 hover:text-slate-900 transition-colors shrink-0">
-          <i data-lucide="sparkles" class="w-3.5 h-3.5 text-brand-600"></i>
-          샘플 4세트 체험
-        </button>
+      <div class="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm">
+        <h2 class="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">다중 파일 업로드 & 페이지 그룹핑</h2>
+        <p class="text-xs sm:text-sm text-slate-500 mt-1">스캔 PDF나 이미지를 올리면 응답자별 세트로 묶어 주고, 회전 보정과 누락 페이지를 바로 점검할 수 있어요.</p>
       </div>
 
       <!-- Grouping Strategy Selector -->
@@ -315,7 +309,7 @@
         </div>
 
         <div id="emptyGroupsState" class="bg-white border border-slate-200 rounded-xl p-10 text-center shadow-sm">
-          <p class="text-sm text-slate-400">업로드된 파일이 없습니다. 이미지를 올리거나 상단의 <strong>'샘플 다중 페이지 설문 4세트 불러오기'</strong>를 눌러보세요.</p>
+          <p class="text-sm text-slate-400">업로드된 파일이 없습니다. 위 영역에 설문지 스캔 PDF나 이미지를 올려 주세요.</p>
         </div>
 
         <div id="groupsContainer" class="space-y-3">
@@ -1988,39 +1982,6 @@
       }
 
       return canvas.toDataURL('image/png');
-    }
-
-    function loadSampleSurveySets() {
-      const sampleSets = [
-        { id: '001', pages: [1, 2, 3], age: '28', q1: '20대', q2: '매우 만족', q3: 'SNS', hasSubj: false, lowAgeConf: false },
-        { id: '002', pages: [1, 2, 3], age: '35', q1: '30대', q2: '만족', q3: '지인 추천', hasSubj: false, lowAgeConf: false },
-        { id: '003', pages: [1, 2, 3], age: '43', q1: '40대 이상', q2: '보통', q3: '온라인 검색', hasSubj: true, lowAgeConf: true },
-        { id: '004', pages: [1, 2],    age: '21', q1: '20대', q2: '불만족', q3: '오프라인 방문', hasSubj: false, lowAgeConf: false }, // 3p 누락
-      ];
-
-      state.files = [];
-      sampleSets.forEach(set => {
-        set.pages.forEach(pNum => {
-          state.files.push({
-            id: `smp_${set.id}_${pNum}_${Date.now()}`,
-            name: `${set.id}_p${pNum}.png`,
-            size: '165 KB',
-            dataUrl: createSamplePageImage(set.id, pNum, set),
-            rotation: 0,
-            respondentId: set.id,
-            pageNum: pNum,
-            isSample: true,
-            sampleMeta: set,
-          });
-        });
-      });
-
-      state.groupingMode = 'filename';
-      updateGroupingModeUI();
-      regroupFiles();
-      saveFilesToIndexedDB();
-      saveMetaToLocal();
-      showToast('샘플 다중 페이지 설문 4세트(정상 2, 검수필요 1, 누락 1)를 불러왔습니다.', 'success');
     }
 
     function optionsArrayToDict(arr) {
