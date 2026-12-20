@@ -2116,7 +2116,7 @@
             q.options.forEach((opt, optIdx) => {
               questionsObj[`${q.id}__m${optIdx}`] = {
                 type: 'noul',
-                instructions: `[${pageNum}p] ${q.title} 문항의 보기 "${opt}" 항목에 체크(✓, V, O, 동그라미 등) 표시가 되어 있습니까?${hintSuffix}`,
+                instructions: `[${pageNum}p] ${q.title} 문항의 보기 "${opt}" 항목에 표시(✓, V, O, 동그라미, 빗금 등 인쇄된 글자·숫자 위에 겹쳐 그린 작은 체크 포함)가 되어 있습니까?${hintSuffix}`,
               };
             });
           } else {
@@ -2127,7 +2127,7 @@
             }
             questionsObj[q.id] = {
               type: 'choice',
-              instructions: `[${pageNum}p] ${q.title} 문항에서 체크된 보기를 고르세요.${hintSuffix}`,
+              instructions: `[${pageNum}p] ${q.title} 문항에서 응답자가 표시한(✓, V, O, 동그라미, 빗금 등 인쇄된 글자·숫자 위에 겹쳐 그린 작은 체크 포함) 보기를 고르세요.${hintSuffix}`,
               criteria: optionsArrayToDict(opts),
             };
           }
@@ -2135,12 +2135,12 @@
           const digitCrit = optionsArrayToDict(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '미작성', '판독불가']);
           questionsObj[`${q.id}__tens`] = {
             type: 'choice',
-            instructions: `[${pageNum}p] ${q.title} 손글씨 입력 칸에 적힌 숫자 중 십의 자리 숫자(한 자릿수면 0, 칸이 비어 있으면 미작성)는 몇입니까?${hintSuffix}`,
+            instructions: `[${pageNum}p] ${q.title} 손글씨 입력 칸에 적힌 숫자 중 십의 자리 숫자(한 자릿수 예: '0', '8'이면 '0', 칸이 완전히 비어 있거나 가로선만 있으면 '미작성')는 몇입니까?${hintSuffix}`,
             criteria: digitCrit,
           };
           questionsObj[`${q.id}__ones`] = {
             type: 'choice',
-            instructions: `[${pageNum}p] ${q.title} 손글씨 입력 칸에 적힌 숫자 중 일의 자리 숫자(한 자릿수면 그 숫자 자체, 칸이 비어 있으면 미작성)는 몇입니까?${hintSuffix}`,
+            instructions: `[${pageNum}p] ${q.title} 손글씨 입력 칸에 적힌 숫자 중 일의 자리 숫자(한 자릿수면 그 숫자 자체, '0'이 적혀 있으면 '0', 칸이 완전히 비어 있거나 가로선만 있으면 '미작성')는 몇입니까?${hintSuffix}`,
             criteria: digitCrit,
           };
         } else if (q.type === 'phone') {
@@ -2158,7 +2158,7 @@
           digitPrompts.forEach((desc, dIdx) => {
             questionsObj[`${q.id}__d${dIdx + 1}`] = {
               type: 'choice',
-              instructions: `[${pageNum}p] 휴대전화 번호 칸에 적힌 손글씨 번호(010-XXXX-YYYY)에서 ${desc}는 몇입니까?${hintSuffix}`,
+              instructions: `[${pageNum}p] 휴대전화 번호 칸에 적힌 손글씨 번호(010이 생략되고 8자리만 적힌 경우도 010-XXXX-YYYY로 간주)에서 ${desc}는 몇입니까?${hintSuffix}`,
               criteria: digitCrit,
             };
           });
