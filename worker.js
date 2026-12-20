@@ -116,8 +116,8 @@ export default {
           },
           body: JSON.stringify({
             model: "claude-sonnet-5-5",
-            max_tokens: 8192,
-            output_config: { effort: "medium" },
+            max_tokens: 4096,
+            output_config: { effort: "low" },
             messages: [{ role: "user", content: contentBlocks }],
           }),
         });
