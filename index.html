@@ -1679,7 +1679,7 @@
             const page = await pdfDoc.getPage(p);
             const rawVp = page.getViewport({ scale: 1 });
             const maxDim = Math.max(rawVp.width, rawVp.height);
-            const scale = Math.min(2.0, 1280 / maxDim);
+            const scale = Math.min(2.0, 1600 / maxDim);
             const vp = page.getViewport({ scale });
 
             const canvas = document.createElement('canvas');
@@ -1690,7 +1690,7 @@
             ctx.fillRect(0, 0, canvas.width, canvas.height);
 
             await page.render({ canvasContext: ctx, viewport: vp }).promise;
-            const dataUrl = canvas.toDataURL('image/jpeg', 0.84);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.90);
             const approxBytes = Math.round((dataUrl.length * 3) / 4);
 
             state.files.push({
@@ -2209,7 +2209,7 @@
 
     // ---- Real API Call for One Page (with retry) ----
     async function callJevApiSingle(file, pageNum, qsList, maxRetries = 2) {
-      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1280);
+      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1600);
       const assetKey = `survey_page_${pageNum}`;
       const payload = {
         model: state.settings.model,
