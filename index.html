@@ -2117,7 +2117,7 @@
     async function callClaudeReadPhone(file, cropMode = 'full', hint = '') {
       const endpoint = (state.settings.apiEndpoint || '').trim().replace(/\/+$/, '');
       if (!endpoint || endpoint === 'https://api.typesafe.ai/v1/classify') return null;
-      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1280, cropMode);
+      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1600, cropMode);
       const res = await fetch(`${endpoint}/read-phone`, {
         method: 'POST',
         headers: {
@@ -2270,16 +2270,17 @@
                       phoneNeedsReview = true;
                     }
 
-                    // 1차 Jev 판독 실패/저신뢰도 건만 Claude(/read-phone) 2차 폴백
+                    // 1차 Jev 판독 실패/저신뢰도 건만 Claude(/read-phone) 2차 폴백 (항상 페이지 전체 1600px 전달)
                     if (phoneNeedsReview && isWorkerProxy) {
                       try {
-                        const fallback = await callClaudeReadPhone(file, q.phoneCrop || 'full', q.hint || '');
+                        const fallback = await callClaudeReadPhone(file, 'full', q.hint || '');
                         if (fallback && fallback.phone) {
                           phoneVal = fallback.phone;
                           finalConf = fallback.confidence;
                           phoneNeedsReview = (
                             phoneVal.includes('?') ||
                             phoneVal === '판독불가' ||
+                            phoneVal === '미작성' ||
                             finalConf < state.settings.choiceThreshold
                           );
                         }
@@ -2671,6 +2672,7 @@
       if (['미체크', '중복체크', '판독불가', 'API 오류', '페이지 누락'].includes(val)) return true;
       if (val.includes('?')) return true;
       if (q.type === 'age' && /^\d$/.test(val)) return true;
+      if (q.type === 'phone' && val === '미작성') return true;
       if (val === '미작성' && ans.confidence >= state.settings.choiceThreshold) return false;
       return (Number(ans.confidence) || 0) < state.settings.choiceThreshold;
     }
