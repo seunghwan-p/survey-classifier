@@ -96,13 +96,13 @@ export default {
 }
 
 규칙:
-1. type은 반드시 "choice", "age", "phone", "noul" 중 하나만 사용하세요.
+1. type은 반드시 "choice", "age", "number", "phone", "noul" 중 하나만 사용하세요.
 2. 객관식 단일 선택은 type="choice", multiSelect=false, detectAnomaly=true.
 3. "모두 선택", "복수 응답" 문항은 type="choice", multiSelect=true, detectAnomaly=false.
 4. 만 나이/연령 손글씨 입력 칸은 type="age", options=[], detectAnomaly=true.
-5. 010 휴대전화 번호 손글씨 칸은 type="phone", options=[], phoneCrop=("top"|"middle"|"bottom"|"full" 중 해당 칸의 세로 위치에 맞게 지정), detectAnomaly=true.
+5. 010 휴대전화 번호 손글씨 칸은 type="phone", options=[], phoneCrop=("top"|"middle"|"bottom" 중 해당 칸의 세로 위치에 맞게 반드시 지정 — 위쪽이면 "top", 중간이면 "middle", 아래쪽이면 "bottom"), detectAnomaly=true.
 6. 건의사항·개선사항 등 자유 서술 주관식 칸은 type="noul", prompt="... 칸에 손글씨가 적혀 있습니까?" 포함.
-7. 지출금액·인원수 등 숫자 칸이 빈칸일 수 있는 choice 문항은 오탐 방지를 위해 hint에 짧은 판별 기준(예: "빈칸이거나 가로선만 있으면 반드시 미체크를 고르세요.")을 넣어주세요.
+7. 인원수·지출금액(만원/천원 등)처럼 두 자리 이하 손글씨 숫자를 적는 입력 칸은 "기입함/미기입" choice로 만들지 말고 type="number", options=[], detectAnomaly=true로 만들고, hint에 읽어야 할 칸 위치와 빈칸 처리 기준(예: "( )만 원 칸의 숫자만 읽고, 빈칸이거나 가로선만 있으면 미작성으로 판단하세요.")을 넣어 주세요. (만원/천원 두 칸이면 핵심인 만원 칸 위주로 항목당 1개만 생성하세요.)
 8. 보기 텍스트 안에 쉼표(,)가 있으면 가운뎃점(·)으로 치환하세요. (예: "목포, 신안" -> "목포·신안")
 9. JSON 객체 하나만 반환하세요.`,
         });
