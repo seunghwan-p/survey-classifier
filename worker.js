@@ -70,7 +70,7 @@ export default {
             "anthropic-version": "2026-10-21",
           },
           body: JSON.stringify({
-            model: "claude-sonnet-5-5",
+            model: "claude-haiku-5-5",
             max_tokens: 256,
             output_config: { effort: "low" },
             messages: [{
@@ -131,6 +131,102 @@ export default {
         });
       } catch (err) {
         return new Response(JSON.stringify({ error: `휴대전화 판독 실패: ${err.message}` }), {
+          status: 500,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+    }
+
+    // Claude Haiku 5.5 기반 주관식 손글씨 판독 엔드포인트
+    if (url.pathname === "/read-text") {
+      if (!env.ANTHROPIC_API_KEY) {
+        return new Response(JSON.stringify({ error: "Worker에 ANTHROPIC_API_KEY 시크릿이 설정되어 있지 않습니다." }), {
+          status: 503,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      try {
+        const reqData = await request.json();
+        const img = reqData && reqData.image;
+        if (!img || !img.data) {
+          return new Response(JSON.stringify({ error: "이미지 데이터가 필요합니다." }), {
+            status: 400,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+        const titleLine = reqData.title ? `\n문항: ${String(reqData.title).slice(0, 200)}` : "";
+        const hintLine = reqData.hint ? `\n추가 힌트: ${String(reqData.hint).slice(0, 200)}` : "";
+        const claudeResp = await fetch("https://api.anthropic.com/v1/messages", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": env.ANTHROPIC_API_KEY,
+            "anthropic-version": "2026-10-21",
+          },
+          body: JSON.stringify({
+            model: "claude-haiku-5-5",
+            max_tokens: 1024,
+            output_config: { effort: "low" },
+            messages: [{
+              role: "user",
+              content: [
+                {
+                  type: "image",
+                  source: {
+                    type: "base64",
+                    media_type: img.media_type || "image/jpeg",
+                    data: img.data,
+                  },
+                },
+                {
+                  type: "text",
+                  text: `설문지 페이지 이미지입니다. 주관식 서술 칸에 응답자가 적은 손글씨 내용을 정확히 읽어 JSON 객체 하나만 출력하세요.${titleLine}${hintLine}
+
+출력 형식(JSON 외 설명·마크다운 금지):
+{"text":"읽은 손글씨 내용","confidence":90}
+
+규칙:
+- 손글씨가 전혀 없고 비어 있거나 취소선/아무 의미 없는 점·선만 있으면 {"text":"없음","confidence":98}
+- 인쇄된 안내 문구나 질문 제목은 제외하고 응답자가 직접 적은 손글씨만 그대로 옮기세요.
+- 줄바꿈이 있으면 공백 한 칸으로 이어 적으세요.
+- 알아보기 어려운 글자가 일부 있으면 추정하되 confidence를 낮추세요(예: 65).`,
+                },
+              ],
+            }],
+          }),
+        });
+
+        const claudeText = await claudeResp.text();
+        if (!claudeResp.ok) {
+          return new Response(JSON.stringify({ error: `Claude API 오류 (${claudeResp.status})`, detail: claudeText }), {
+            status: claudeResp.status,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+
+        const claudeData = JSON.parse(claudeText);
+        const rawText = (claudeData.content || [])
+          .filter((b) => b.type === "text")
+          .map((b) => b.text)
+          .join("\n")
+          .trim()
+          .replace(/^```json\s*/i, "")
+          .replace(/^```\s*/i, "")
+          .replace(/\s*```$/, "")
+          .trim();
+
+        const parsed = JSON.parse(rawText);
+        return new Response(JSON.stringify({
+          ok: true,
+          text: String(parsed.text || "확인 필요").trim() || "확인 필요",
+          confidence: Number(parsed.confidence ?? 0),
+        }), {
+          status: 200,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      } catch (err) {
+        return new Response(JSON.stringify({ error: `주관식 판독 실패: ${err.message}` }), {
           status: 500,
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
