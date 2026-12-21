@@ -2096,18 +2096,11 @@
       return canvas.toDataURL('image/png');
     }
 
-    const CONTRASTIVE_CRITERIA = {
-      '미체크': '표시 없는 완전 빈칸 (글자 위 작은 체크 있으면 제외)',
-      '중복체크': '2개 이상 동시 표시',
-      '미작성': "완전 빈칸·가로선만 ('0' 등 숫자 있으면 제외)",
-      '판독불가': '뭉개져 숫자 식별 불가',
-    };
-
     function optionsArrayToDict(arr) {
       const obj = {};
       arr.forEach(item => {
         const key = String(item);
-        obj[key] = CONTRASTIVE_CRITERIA[key] || key;
+        obj[key] = key;
       });
       return obj;
     }
@@ -2142,7 +2135,7 @@
           const digitCrit = optionsArrayToDict(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '미작성', '판독불가']);
           questionsObj[`${q.id}__tens`] = {
             type: 'choice',
-            instructions: `[${pageNum}p] ${q.title} 십의 자리 숫자(1자리만 있으면 반드시 '0', 빈칸은 '미작성')는?${hintSuffix}`,
+            instructions: `[${pageNum}p] ${q.title} 손글씨 입력 칸에 적힌 숫자 중 십의 자리 숫자(한 자릿수만 적혀 있으면 '0', 칸이 완전히 비어 있거나 가로선만 있으면 '미작성')는 몇입니까?${hintSuffix}`,
             criteria: digitCrit,
           };
           questionsObj[`${q.id}__ones`] = {
