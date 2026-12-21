@@ -2120,15 +2120,10 @@
               };
             });
           } else {
-            const opts = [...q.options];
-            if (q.detectAnomaly) {
-              if (!opts.includes('미체크')) opts.push('미체크');
-              if (!opts.includes('중복체크')) opts.push('중복체크');
-            }
             questionsObj[q.id] = {
               type: 'choice',
               instructions: `[\`page\` (${pageNum}p)] ${q.title} 문항에서 응답자가 표시한(✓, V, O, 동그라미, 빗금 등 인쇄된 글자·숫자 위에 겹쳐 그린 작은 체크 포함) 보기를 고르세요.${hintSuffix}`,
-              criteria: optionsArrayToDict(opts),
+              criteria: optionsArrayToDict(q.options),
             };
           }
         } else if (q.type === 'age' || q.type === 'number') {
@@ -2511,6 +2506,12 @@
                     val = prob >= state.settings.subjThreshold ? '확인 필요' : '없음';
                     if (val === '확인 필요') hasReviewIssue = true;
                   } else {
+                    if (raw && typeof raw === 'object' && raw.probabilities && typeof raw.probabilities === 'object') {
+                      const sortedProbs = Object.values(raw.probabilities).map(Number).filter(n => !isNaN(n)).sort((a, b) => b - a);
+                      if (sortedProbs.length >= 2 && sortedProbs[1] >= 0.3) {
+                        hasReviewIssue = true;
+                      }
+                    }
                     if (conf < state.settings.choiceThreshold || val === '미체크' || val === '중복체크' || val === '판독불가') {
                       hasReviewIssue = true;
                     }
