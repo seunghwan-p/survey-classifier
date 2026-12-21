@@ -803,10 +803,10 @@
     }
 
     const DEFAULT_QUESTIONS = [
-      { id: 'q_age', title: '나이(만)', page: 1, type: 'age', options: [], detectAnomaly: true },
-      { id: 'q1', title: '연령대', page: 1, type: 'choice', options: ['10대', '20대', '30대', '40대 이상'], detectAnomaly: true },
-      { id: 'q2', title: '전반적 만족도', page: 2, type: 'choice', options: ['매우 만족', '만족', '보통', '불만족', '매우 불만족'], detectAnomaly: true },
-      { id: 'q3', title: '방문 경로', page: 2, type: 'choice', options: ['지인 추천', '온라인 검색', 'SNS', '오프라인 방문'], detectAnomaly: true },
+      { id: 'q_age', title: '나이(만)', page: 1, type: 'age', options: [] },
+      { id: 'q1', title: '연령대', page: 1, type: 'choice', options: ['10대', '20대', '30대', '40대 이상'] },
+      { id: 'q2', title: '전반적 만족도', page: 2, type: 'choice', options: ['매우 만족', '만족', '보통', '불만족', '매우 불만족'] },
+      { id: 'q3', title: '방문 경로', page: 2, type: 'choice', options: ['지인 추천', '온라인 검색', 'SNS', '오프라인 방문'] },
       { id: 'q_subj', title: '주관식 건의사항 작성 여부', page: 3, type: 'noul', options: [], prompt: '주관식 건의사항 칸에 사람이 적은 손글씨나 답변이 조금이라도 있습니까?' },
     ];
 
@@ -1021,10 +1021,6 @@
                     <label class="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
                       <input type="checkbox" ${q.multiSelect ? 'checked' : ''} onchange="updateQuestionField(${idx}, 'multiSelect', this.checked)" class="rounded border-slate-300 text-brand-600" />
                       <span class="font-medium text-brand-700">복수응답 (모두 선택)</span>
-                    </label>
-                    <label class="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none ${q.multiSelect ? 'opacity-50' : ''}">
-                      <input type="checkbox" ${q.detectAnomaly ? 'checked' : ''} onchange="updateQuestionField(${idx}, 'detectAnomaly', this.checked)" class="rounded border-slate-300 text-brand-600" />
-                      <span>미체크 / 중복체크 자동 탐지 옵션 포함</span>
                     </label>
                   </div>
                   <span class="text-[11px] text-slate-400">현재 보기 ${q.options.length}개</span>
@@ -1349,7 +1345,6 @@
             page: pr.page,
             type: ['choice', 'age', 'number', 'phone', 'noul'].includes(q.type) ? q.type : 'choice',
             options: Array.isArray(q.options) ? q.options.map(String) : [],
-            detectAnomaly: typeof q.detectAnomaly === 'boolean' ? q.detectAnomaly : true,
             multiSelect: Boolean(q.multiSelect),
             ...(q.prompt ? { prompt: String(q.prompt) } : {}),
             ...(q.hint ? { hint: String(q.hint) } : {}),
@@ -1426,7 +1421,6 @@
       q.type = newType;
       if (newType === 'choice' && (!q.options || !q.options.length)) {
         q.options = ['예', '아니오'];
-        q.detectAnomaly = true;
       }
       if (newType === 'noul' && !q.prompt) {
         q.prompt = '주관식 답변 칸에 손글씨가 작성되어 있습니까?';
@@ -1444,7 +1438,6 @@
         page: state.totalPages,
         type: 'choice',
         options: ['예', '아니오'],
-        detectAnomaly: true,
       });
       expandedQuestionIds.add(newId);
       renderQuestions();
@@ -1481,10 +1474,6 @@
         qs.forEach(q => {
           if (q.type === 'choice') {
             const opts = [...q.options];
-            if (q.detectAnomaly) {
-              if (!opts.includes('미체크')) opts.push('미체크');
-              if (!opts.includes('중복체크')) opts.push('중복체크');
-            }
             questionsObj[q.id] = {
               type: 'choice',
               instructions: `[${p}p] ${q.title} 문항에서 체크된 보기를 고르세요.`,
@@ -2966,10 +2955,8 @@
         if (q.type === 'choice') {
           if (q.options.length > 10) isSearchable = true;
           opts = q.options.map(o => ({ value: o, label: o, dot: 'bg-brand-500' }));
-          if (q.detectAnomaly) {
-            if (!q.options.includes('미체크')) opts.push({ value: '미체크', label: '미체크', dot: 'bg-rose-500', badge: '누락', badgeClass: 'bg-rose-50 text-rose-700' });
-            if (!q.options.includes('중복체크')) opts.push({ value: '중복체크', label: '중복체크', dot: 'bg-amber-500', badge: '중복', badgeClass: 'bg-amber-50 text-amber-700' });
-          }
+          if (!q.options.includes('미체크')) opts.push({ value: '미체크', label: '미체크', dot: 'bg-rose-500', badge: '누락', badgeClass: 'bg-rose-50 text-rose-700' });
+          if (!q.options.includes('중복체크')) opts.push({ value: '중복체크', label: '중복체크', dot: 'bg-amber-500', badge: '중복', badgeClass: 'bg-amber-50 text-amber-700' });
         } else if (q.type === 'age' || q.type === 'number') {
           isSearchable = true;
           const numRange = q.type === 'age' ? AGE_OPTIONS : Array.from({ length: 100 }, (_, i) => String(i));
