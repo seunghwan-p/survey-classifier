@@ -462,6 +462,19 @@
             </div>
             <input type="range" id="choiceThresholdRange" min="0.5" max="0.99" step="0.01" value="0.85" oninput="document.getElementById('choiceThresholdVal').textContent = `${Number(this.value).toFixed(2)} (${Math.round(this.value * 100)}%)`" class="w-full" />
           </div>
+
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs font-semibold text-slate-700">동시 처리 수 (전체 페이지 병렬 풀)</label>
+              <span class="text-[11px] text-slate-400">권장 8 · 최대 16</span>
+            </div>
+            <select id="concurrencySelect" class="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600">
+              <option value="4">4개 (안정 우선)</option>
+              <option value="8">8개 (기본 권장)</option>
+              <option value="12">12개 (고속)</option>
+              <option value="16">16개 (최대 · 429 주의)</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -821,6 +834,7 @@
         model: 'jev-1.16.0',
         subjThreshold: 0.30,
         choiceThreshold: 0.85,
+        concurrency: 8,
       },
       questions: JSON.parse(JSON.stringify(DEFAULT_QUESTIONS)),
       files: [],    // { id, name, size, dataUrl, rotation: 0|90|180|270, respondentId?, pageNum?, isSample, sampleMeta? }
@@ -2161,7 +2175,7 @@
     }
 
     // ---- Real API Call for One Page (with retry) ----
-    async function callJevApiSingle(file, pageNum, qsList, maxRetries = 2) {
+    async function callJevApiSingle(file, pageNum, qsList, maxRetries = 3) {
       const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1568);
       const assetKey = `survey_page_${pageNum}`;
       const payload = {
@@ -2202,8 +2216,12 @@
               authErr.noRetry = true;
               throw authErr;
             }
-            if ((res.status === 429 || res.status >= 500) && attempt < maxRetries) {
-              await new Promise(r => setTimeout(r, 1000 * (attempt + 1)));
+            if ((res.status === 429 || res.status === 529 || res.status >= 500) && attempt < maxRetries) {
+              const retryAfter = Number(res.headers.get('retry-after'));
+              const delayMs = !isNaN(retryAfter) && retryAfter > 0
+                ? Math.min(retryAfter * 1000, 20000)
+                : (2000 * Math.pow(2, attempt)) + Math.floor(Math.random() * 400);
+              await new Promise(r => setTimeout(r, delayMs));
               continue;
             }
             const httpErr = new Error(`HTTP ${res.status} ${res.statusText}${errText ? ' - ' + errText.slice(0, 120) : ''}`);
@@ -2260,6 +2278,163 @@
       showToast('현재 응답자 처리 후 중단합니다...', 'warning');
     }
 
+    async function applyPageApiResult(apiResult, file, pNum, pageQs, answers, isWorkerProxy) {
+      let pageReviewIssue = false;
+      for (const q of pageQs) {
+        if (q.type === 'phone') {
+          const digits = [];
+          let minConf = 1;
+          let blankCount = 0;
+          let hasUnknown = false;
+          for (let d = 1; d <= 8; d++) {
+            const rawD = apiResult[`${q.id}__d${d}`];
+            let dv = '판독불가';
+            let dc = 0;
+            if (rawD && typeof rawD === 'object') {
+              dv = String(rawD.choice ?? rawD.value ?? rawD.answer ?? '판독불가');
+              dc = Number(rawD.confidence ?? rawD.score ?? 0);
+            } else if (rawD !== undefined && rawD !== null) {
+              dv = String(rawD);
+              dc = 1;
+            }
+            if (!isNaN(dc)) minConf = Math.min(minConf, dc);
+            if (dv === '미작성') {
+              blankCount++;
+              digits.push('?');
+            } else if (/^\d$/.test(dv)) {
+              digits.push(dv);
+            } else {
+              hasUnknown = true;
+              digits.push('?');
+            }
+          }
+          let phoneVal = `010-${digits.slice(0, 4).join('')}-${digits.slice(4, 8).join('')}`;
+          let finalConf = isNaN(minConf) ? 0 : minConf;
+          let phoneNeedsReview = false;
+          if (blankCount >= 6) {
+            phoneVal = '미작성';
+            if (finalConf < state.settings.choiceThreshold) phoneNeedsReview = true;
+          } else if (hasUnknown || blankCount > 0 || finalConf < state.settings.choiceThreshold) {
+            phoneNeedsReview = true;
+          }
+
+          // 1차 Jev 판독 실패/저신뢰도 건만 Claude(/read-phone) 2차 폴백 (항상 페이지 전체 1600px 전달)
+          if (phoneNeedsReview && isWorkerProxy) {
+            try {
+              const fallback = await callClaudeReadPhone(file, q.hint || '');
+              if (fallback && fallback.phone) {
+                phoneVal = fallback.phone;
+                finalConf = fallback.confidence;
+                phoneNeedsReview = (
+                  phoneVal.includes('?') ||
+                  phoneVal === '판독불가' ||
+                  phoneVal === '미작성' ||
+                  finalConf < state.settings.choiceThreshold
+                );
+              }
+            } catch (e) {
+              // 폴백 실패 시 기존 Jev 결과 유지
+            }
+          }
+
+          if (phoneNeedsReview) pageReviewIssue = true;
+          answers[q.id] = { value: phoneVal, confidence: finalConf, page: pNum };
+          continue;
+        }
+        if (q.type === 'age' || q.type === 'number') {
+          const rawT = apiResult[`${q.id}__tens`];
+          const rawO = apiResult[`${q.id}__ones`];
+          const parseDigit = (rawD) => {
+            if (rawD && typeof rawD === 'object') {
+              return {
+                v: String(rawD.choice ?? rawD.value ?? rawD.answer ?? '판독불가'),
+                c: Number(rawD.confidence ?? rawD.score ?? 0),
+              };
+            }
+            if (rawD !== undefined && rawD !== null) return { v: String(rawD), c: 1 };
+            return { v: '판독불가', c: 0 };
+          };
+          const t = parseDigit(rawT);
+          const o = parseDigit(rawO);
+          const minConf = Math.min(isNaN(t.c) ? 0 : t.c, isNaN(o.c) ? 0 : o.c);
+          let numVal = '판독불가';
+          if (t.v === '미작성' && o.v === '미작성') {
+            numVal = '미작성';
+          } else if (/^\d$/.test(t.v) && /^\d$/.test(o.v)) {
+            numVal = String(parseInt(`${t.v}${o.v}`, 10));
+          } else if (t.v === '미작성' && /^\d$/.test(o.v)) {
+            numVal = o.v;
+            if (q.type === 'age') pageReviewIssue = true;
+          } else {
+            pageReviewIssue = true;
+          }
+          if (numVal === '판독불가' || minConf < state.settings.choiceThreshold) {
+            pageReviewIssue = true;
+          }
+          answers[q.id] = { value: numVal, confidence: minConf, page: pNum };
+          continue;
+        }
+        if (q.type === 'choice' && q.multiSelect && q.options.length > 0 && q.options.length <= 20) {
+          const selected = [];
+          let minSelectedConf = 1;
+          let maxProb = 0;
+          q.options.forEach((opt, optIdx) => {
+            const rawM = apiResult[`${q.id}__m${optIdx}`];
+            let prob = 0;
+            if (rawM && typeof rawM === 'object') {
+              prob = Number(rawM.noul ?? rawM.probability ?? rawM.score ?? rawM.confidence ?? 0);
+            } else if (typeof rawM === 'number') {
+              prob = rawM;
+            }
+            if (isNaN(prob)) prob = 0;
+            if (prob > maxProb) maxProb = prob;
+            if (prob >= 0.5) {
+              selected.push(opt);
+              if (prob < minSelectedConf) minSelectedConf = prob;
+            }
+            if (prob >= 0.3 && prob < 0.7) {
+              pageReviewIssue = true;
+            }
+          });
+          const multiVal = selected.length > 0 ? selected.join(', ') : '미체크';
+          const finalConf = selected.length > 0 ? minSelectedConf : +(1 - maxProb).toFixed(2);
+          if (finalConf < state.settings.choiceThreshold) {
+            pageReviewIssue = true;
+          }
+          answers[q.id] = { value: multiVal, confidence: isNaN(finalConf) ? 0 : finalConf, page: pNum };
+          continue;
+        }
+        const raw = apiResult[q.id];
+        let val = '판독불가';
+        let conf = 0;
+        if (raw && typeof raw === 'object') {
+          val = raw.choice ?? raw.value ?? raw.answer ?? raw.label ?? (raw.noul !== undefined ? (raw.noul >= state.settings.subjThreshold ? '확인 필요' : '없음') : (raw.probability !== undefined ? (raw.probability >= state.settings.subjThreshold ? '확인 필요' : '없음') : '판독불가'));
+          conf = Number(raw.confidence ?? raw.score ?? raw.noul ?? raw.probability ?? 0);
+        } else if (raw !== undefined && raw !== null) {
+          val = String(raw);
+          conf = 1;
+        }
+        if (q.type === 'noul' && (raw?.noul !== undefined || raw?.probability !== undefined || typeof raw?.score === 'number')) {
+          const prob = Number(raw.noul ?? raw.probability ?? raw.score ?? conf);
+          conf = prob;
+          val = prob >= state.settings.subjThreshold ? '확인 필요' : '없음';
+          if (val === '확인 필요') pageReviewIssue = true;
+        } else {
+          if (raw && typeof raw === 'object' && raw.probabilities && typeof raw.probabilities === 'object') {
+            const sortedProbs = Object.values(raw.probabilities).map(Number).filter(n => !isNaN(n)).sort((a, b) => b - a);
+            if (sortedProbs.length >= 2 && sortedProbs[1] >= 0.3) {
+              pageReviewIssue = true;
+            }
+          }
+          if (conf < state.settings.choiceThreshold || val === '미체크' || val === '중복체크' || val === '판독불가') {
+            pageReviewIssue = true;
+          }
+        }
+        answers[q.id] = { value: String(val), confidence: isNaN(conf) ? 0 : conf, page: pNum };
+      }
+      return pageReviewIssue;
+    }
+
     // ---- Batch Classification ----
     async function startBatchClassification() {
       if (!state.groups.length) return;
@@ -2287,207 +2462,136 @@
       let apiErrorCount = 0;
       let firstErrorMsg = '';
 
-      for (let i = 0; i < total; i++) {
-        if (batchAborted) break;
-        const g = state.groups[i];
-        const pct = Math.round(((i + 1) / total) * 100);
-        statusText.textContent = useRealApi
-          ? `(${i + 1}/${total}) [실제 API] 응답자 ${g.respondentId} (${g.pages.length}장) 병렬 호출 중...`
-          : `(${i + 1}/${total}) [데모] 응답자 ${g.respondentId} (${g.pages.length}장) 시뮬레이션 중...`;
-        bar.style.width = `${pct}%`;
-        pctText.textContent = `${pct}%`;
-
-        const pagesMap = {};
-        let sampleMeta = null;
-        g.pages.forEach(p => {
-          pagesMap[p.pageNum] = p.file;
-          if (p.file.isSample && p.file.sampleMeta) sampleMeta = p.file.sampleMeta;
+      if (useRealApi) {
+        const concurrency = [4, 8, 12, 16].includes(Number(state.settings.concurrency))
+          ? Number(state.settings.concurrency)
+          : 8;
+        const uniquePages = [...new Set(state.questions.map(q => q.page))];
+        const groupStates = state.groups.map((g) => {
+          const pagesMap = {};
+          g.pages.forEach(p => { pagesMap[p.pageNum] = p.file; });
+          const answers = {};
+          let hasReviewIssue = false;
+          const pendingPages = [];
+          uniquePages.forEach((pNum) => {
+            const pageQs = state.questions.filter(q => q.page === pNum);
+            const file = pagesMap[pNum];
+            if (!file || file.isBlankPlaceholder) {
+              pageQs.forEach(q => {
+                answers[q.id] = { value: '페이지 누락', confidence: 0, page: pNum };
+              });
+            } else {
+              pendingPages.push({ pNum, file, pageQs });
+            }
+          });
+          return {
+            g,
+            pagesMap,
+            answers,
+            hasReviewIssue,
+            remaining: pendingPages.length,
+            pendingPages,
+          };
         });
 
-        const answers = {};
-        let hasReviewIssue = false;
+        const tasks = [];
+        groupStates.forEach((gs, rIdx) => {
+          gs.pendingPages.forEach((pTask) => {
+            tasks.push({ rIdx, ...pTask });
+          });
+        });
 
-        if (useRealApi) {
-          // Group questions by page and process up to 4 pages concurrently per respondent
-          const uniquePages = [...new Set(state.questions.map(q => q.page))];
-          const CONCURRENCY = 4;
-          for (let c = 0; c < uniquePages.length; c += CONCURRENCY) {
-            const chunk = uniquePages.slice(c, c + CONCURRENCY);
-            await Promise.all(chunk.map(async (pNum) => {
-              const pageQs = state.questions.filter(q => q.page === pNum);
-              const file = pagesMap[pNum];
-              if (!file || file.isBlankPlaceholder) {
-                pageQs.forEach(q => {
-                  answers[q.id] = { value: '페이지 누락', confidence: 0, page: pNum };
-                });
-                return;
-              }
-              try {
-                const apiResult = await callJevApiForPage(file, pNum, pageQs);
-                for (const q of pageQs) {
-                  if (q.type === 'phone') {
-                    const digits = [];
-                    let minConf = 1;
-                    let blankCount = 0;
-                    let hasUnknown = false;
-                    for (let d = 1; d <= 8; d++) {
-                      const rawD = apiResult[`${q.id}__d${d}`];
-                      let dv = '판독불가';
-                      let dc = 0;
-                      if (rawD && typeof rawD === 'object') {
-                        dv = String(rawD.choice ?? rawD.value ?? rawD.answer ?? '판독불가');
-                        dc = Number(rawD.confidence ?? rawD.score ?? 0);
-                      } else if (rawD !== undefined && rawD !== null) {
-                        dv = String(rawD);
-                        dc = 1;
-                      }
-                      if (!isNaN(dc)) minConf = Math.min(minConf, dc);
-                      if (dv === '미작성') {
-                        blankCount++;
-                        digits.push('?');
-                      } else if (/^\d$/.test(dv)) {
-                        digits.push(dv);
-                      } else {
-                        hasUnknown = true;
-                        digits.push('?');
-                      }
-                    }
-                    let phoneVal = `010-${digits.slice(0, 4).join('')}-${digits.slice(4, 8).join('')}`;
-                    let finalConf = isNaN(minConf) ? 0 : minConf;
-                    let phoneNeedsReview = false;
-                    if (blankCount >= 6) {
-                      phoneVal = '미작성';
-                      if (finalConf < state.settings.choiceThreshold) phoneNeedsReview = true;
-                    } else if (hasUnknown || blankCount > 0 || finalConf < state.settings.choiceThreshold) {
-                      phoneNeedsReview = true;
-                    }
+        const resultsByGroup = new Array(total).fill(null);
+        let completedPages = 0;
+        let completedGroups = 0;
+        const totalPagesToCall = tasks.length;
 
-                    // 1차 Jev 판독 실패/저신뢰도 건만 Claude(/read-phone) 2차 폴백 (항상 페이지 전체 1600px 전달)
-                    if (phoneNeedsReview && isWorkerProxy) {
-                      try {
-                        const fallback = await callClaudeReadPhone(file, q.hint || '');
-                        if (fallback && fallback.phone) {
-                          phoneVal = fallback.phone;
-                          finalConf = fallback.confidence;
-                          phoneNeedsReview = (
-                            phoneVal.includes('?') ||
-                            phoneVal === '판독불가' ||
-                            phoneVal === '미작성' ||
-                            finalConf < state.settings.choiceThreshold
-                          );
-                        }
-                      } catch (e) {
-                        // 폴백 실패 시 기존 Jev 결과 유지
-                      }
-                    }
+        const finalizeGroup = (rIdx) => {
+          const gs = groupStates[rIdx];
+          if (resultsByGroup[rIdx]) return;
+          let finalStatus = '완료';
+          if (gs.g.missingPages.length > 0) finalStatus = '페이지 누락';
+          else if (gs.hasReviewIssue) finalStatus = '검수 필요';
+          resultsByGroup[rIdx] = {
+            respondentId: gs.g.respondentId,
+            pageCount: gs.g.pages.length,
+            expectedPages: state.totalPages,
+            missingPages: [...gs.g.missingPages],
+            pagesMap: gs.pagesMap,
+            answers: gs.answers,
+            status: finalStatus,
+            memo: '',
+          };
+          completedGroups++;
+          state.results = resultsByGroup.filter(Boolean);
+          saveMetaToLocal();
+        };
 
-                    if (phoneNeedsReview) hasReviewIssue = true;
-                    answers[q.id] = { value: phoneVal, confidence: finalConf, page: pNum };
-                    continue;
-                  }
-                  if (q.type === 'age' || q.type === 'number') {
-                    const rawT = apiResult[`${q.id}__tens`];
-                    const rawO = apiResult[`${q.id}__ones`];
-                    const parseDigit = (rawD) => {
-                      if (rawD && typeof rawD === 'object') {
-                        return {
-                          v: String(rawD.choice ?? rawD.value ?? rawD.answer ?? '판독불가'),
-                          c: Number(rawD.confidence ?? rawD.score ?? 0),
-                        };
-                      }
-                      if (rawD !== undefined && rawD !== null) return { v: String(rawD), c: 1 };
-                      return { v: '판독불가', c: 0 };
-                    };
-                    const t = parseDigit(rawT);
-                    const o = parseDigit(rawO);
-                    const minConf = Math.min(isNaN(t.c) ? 0 : t.c, isNaN(o.c) ? 0 : o.c);
-                    let numVal = '판독불가';
-                    if (t.v === '미작성' && o.v === '미작성') {
-                      numVal = '미작성';
-                    } else if (/^\d$/.test(t.v) && /^\d$/.test(o.v)) {
-                      numVal = String(parseInt(`${t.v}${o.v}`, 10));
-                    } else if (t.v === '미작성' && /^\d$/.test(o.v)) {
-                      numVal = o.v;
-                      if (q.type === 'age') hasReviewIssue = true;
-                    } else {
-                      hasReviewIssue = true;
-                    }
-                    if (numVal === '판독불가' || minConf < state.settings.choiceThreshold) {
-                      hasReviewIssue = true;
-                    }
-                    answers[q.id] = { value: numVal, confidence: minConf, page: pNum };
-                    continue;
-                  }
-                  if (q.type === 'choice' && q.multiSelect && q.options.length > 0 && q.options.length <= 20) {
-                    const selected = [];
-                    let minSelectedConf = 1;
-                    let maxProb = 0;
-                    q.options.forEach((opt, optIdx) => {
-                      const rawM = apiResult[`${q.id}__m${optIdx}`];
-                      let prob = 0;
-                      if (rawM && typeof rawM === 'object') {
-                        prob = Number(rawM.noul ?? rawM.probability ?? rawM.score ?? rawM.confidence ?? 0);
-                      } else if (typeof rawM === 'number') {
-                        prob = rawM;
-                      }
-                      if (isNaN(prob)) prob = 0;
-                      if (prob > maxProb) maxProb = prob;
-                      if (prob >= 0.5) {
-                        selected.push(opt);
-                        if (prob < minSelectedConf) minSelectedConf = prob;
-                      }
-                      if (prob >= 0.3 && prob < 0.7) {
-                        hasReviewIssue = true;
-                      }
-                    });
-                    const multiVal = selected.length > 0 ? selected.join(', ') : '미체크';
-                    const finalConf = selected.length > 0 ? minSelectedConf : +(1 - maxProb).toFixed(2);
-                    if (finalConf < state.settings.choiceThreshold) {
-                      hasReviewIssue = true;
-                    }
-                    answers[q.id] = { value: multiVal, confidence: isNaN(finalConf) ? 0 : finalConf, page: pNum };
-                    continue;
-                  }
-                  const raw = apiResult[q.id];
-                  let val = '판독불가';
-                  let conf = 0;
-                  if (raw && typeof raw === 'object') {
-                    val = raw.choice ?? raw.value ?? raw.answer ?? raw.label ?? (raw.noul !== undefined ? (raw.noul >= state.settings.subjThreshold ? '확인 필요' : '없음') : (raw.probability !== undefined ? (raw.probability >= state.settings.subjThreshold ? '확인 필요' : '없음') : '판독불가'));
-                    conf = Number(raw.confidence ?? raw.score ?? raw.noul ?? raw.probability ?? 0);
-                  } else if (raw !== undefined && raw !== null) {
-                    val = String(raw);
-                    conf = 1;
-                  }
-                  if (q.type === 'noul' && (raw?.noul !== undefined || raw?.probability !== undefined || typeof raw?.score === 'number')) {
-                    const prob = Number(raw.noul ?? raw.probability ?? raw.score ?? conf);
-                    conf = prob;
-                    val = prob >= state.settings.subjThreshold ? '확인 필요' : '없음';
-                    if (val === '확인 필요') hasReviewIssue = true;
-                  } else {
-                    if (raw && typeof raw === 'object' && raw.probabilities && typeof raw.probabilities === 'object') {
-                      const sortedProbs = Object.values(raw.probabilities).map(Number).filter(n => !isNaN(n)).sort((a, b) => b - a);
-                      if (sortedProbs.length >= 2 && sortedProbs[1] >= 0.3) {
-                        hasReviewIssue = true;
-                      }
-                    }
-                    if (conf < state.settings.choiceThreshold || val === '미체크' || val === '중복체크' || val === '판독불가') {
-                      hasReviewIssue = true;
-                    }
-                  }
-                  answers[q.id] = { value: String(val), confidence: isNaN(conf) ? 0 : conf, page: pNum };
-                }
-              } catch (err) {
-                apiErrorCount++;
-                if (!firstErrorMsg) firstErrorMsg = err.message;
-                hasReviewIssue = true;
-                pageQs.forEach(q => {
-                  answers[q.id] = { value: 'API 오류', confidence: 0, page: pNum };
-                });
-              }
-            }));
+        // API 호출할 페이지가 하나도 없는 응답자 즉시 확정
+        groupStates.forEach((gs, rIdx) => {
+          if (gs.remaining === 0) finalizeGroup(rIdx);
+        });
+
+        const updateProgressUi = () => {
+          const pct = totalPagesToCall > 0
+            ? Math.round((completedPages / totalPagesToCall) * 100)
+            : 100;
+          statusText.textContent = `[실제 API · 동시 ${concurrency}개] 페이지 ${completedPages}/${totalPagesToCall} · 응답자 ${completedGroups}/${total}명 완료`;
+          bar.style.width = `${pct}%`;
+          pctText.textContent = `${pct}%`;
+        };
+        updateProgressUi();
+
+        let nextTaskIdx = 0;
+        const workerCount = Math.min(concurrency, Math.max(1, tasks.length));
+        const workers = Array.from({ length: workerCount }, async () => {
+          while (!batchAborted) {
+            const idx = nextTaskIdx++;
+            if (idx >= tasks.length) break;
+            const task = tasks[idx];
+            const gs = groupStates[task.rIdx];
+            try {
+              const apiResult = await callJevApiForPage(task.file, task.pNum, task.pageQs);
+              const pageIssue = await applyPageApiResult(
+                apiResult, task.file, task.pNum, task.pageQs, gs.answers, isWorkerProxy
+              );
+              if (pageIssue) gs.hasReviewIssue = true;
+            } catch (err) {
+              apiErrorCount++;
+              if (!firstErrorMsg) firstErrorMsg = err.message;
+              gs.hasReviewIssue = true;
+              task.pageQs.forEach(q => {
+                gs.answers[q.id] = { value: 'API 오류', confidence: 0, page: task.pNum };
+              });
+            } finally {
+              completedPages++;
+              gs.remaining--;
+              if (gs.remaining === 0) finalizeGroup(task.rIdx);
+              updateProgressUi();
+            }
           }
-        } else {
-          // Demo simulation mode
+        });
+
+        await Promise.all(workers);
+      } else {
+        for (let i = 0; i < total; i++) {
+          if (batchAborted) break;
+          const g = state.groups[i];
+          const pct = Math.round(((i + 1) / total) * 100);
+          statusText.textContent = `(${i + 1}/${total}) [데모] 응답자 ${g.respondentId} (${g.pages.length}장) 시뮬레이션 중...`;
+          bar.style.width = `${pct}%`;
+          pctText.textContent = `${pct}%`;
+
+          const pagesMap = {};
+          let sampleMeta = null;
+          g.pages.forEach(p => {
+            pagesMap[p.pageNum] = p.file;
+            if (p.file.isSample && p.file.sampleMeta) sampleMeta = p.file.sampleMeta;
+          });
+
+          const answers = {};
+          let hasReviewIssue = false;
+
           await new Promise(r => setTimeout(r, 320));
           state.questions.forEach(q => {
             if (!pagesMap[q.page] || pagesMap[q.page].isBlankPlaceholder) {
@@ -2521,23 +2625,23 @@
               if (val === '확인 필요') hasReviewIssue = true;
             }
           });
+
+          let finalStatus = '완료';
+          if (g.missingPages.length > 0) finalStatus = '페이지 누락';
+          else if (hasReviewIssue) finalStatus = '검수 필요';
+
+          state.results.push({
+            respondentId: g.respondentId,
+            pageCount: g.pages.length,
+            expectedPages: state.totalPages,
+            missingPages: [...g.missingPages],
+            pagesMap,
+            answers,
+            status: finalStatus,
+            memo: '',
+          });
+          saveMetaToLocal();
         }
-
-        let finalStatus = '완료';
-        if (g.missingPages.length > 0) finalStatus = '페이지 누락';
-        else if (hasReviewIssue) finalStatus = '검수 필요';
-
-        state.results.push({
-          respondentId: g.respondentId,
-          pageCount: g.pages.length,
-          expectedPages: state.totalPages,
-          missingPages: [...g.missingPages],
-          pagesMap,
-          answers,
-          status: finalStatus,
-          memo: '',
-        });
-        saveMetaToLocal();
       }
 
       if (batchAborted) {
@@ -3071,6 +3175,8 @@
       document.getElementById('subjThresholdVal').textContent = `${state.settings.subjThreshold.toFixed(2)} (${Math.round(state.settings.subjThreshold * 100)}%)`;
       document.getElementById('choiceThresholdRange').value = state.settings.choiceThreshold;
       document.getElementById('choiceThresholdVal').textContent = `${state.settings.choiceThreshold.toFixed(2)} (${Math.round(state.settings.choiceThreshold * 100)}%)`;
+      const concSel = document.getElementById('concurrencySelect');
+      if (concSel) concSel.value = String([4, 8, 12, 16].includes(Number(state.settings.concurrency)) ? Number(state.settings.concurrency) : 8);
       document.getElementById('settingsModal').classList.remove('hidden');
     }
 
@@ -3085,6 +3191,11 @@
       if (modelSelectDD) state.settings.model = modelSelectDD.getValue();
       state.settings.subjThreshold = parseFloat(document.getElementById('subjThresholdRange').value);
       state.settings.choiceThreshold = parseFloat(document.getElementById('choiceThresholdRange').value);
+      const concSel = document.getElementById('concurrencySelect');
+      if (concSel) {
+        const c = Number(concSel.value);
+        state.settings.concurrency = [4, 8, 12, 16].includes(c) ? c : 8;
+      }
 
       const badge = document.getElementById('modeBadge');
       const isWorker = state.settings.apiEndpoint && state.settings.apiEndpoint !== 'https://api.typesafe.ai/v1/classify';
