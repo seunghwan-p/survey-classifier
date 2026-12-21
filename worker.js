@@ -137,7 +137,7 @@ export default {
       }
     }
 
-    // Claude Sonnet 5.5 기반 주관식 손글씨 판독 엔드포인트
+    // Claude Haiku 5.5 기반 주관식 손글씨 판독 엔드포인트
     if (url.pathname === "/read-text") {
       if (!env.ANTHROPIC_API_KEY) {
         return new Response(JSON.stringify({ error: "Worker에 ANTHROPIC_API_KEY 시크릿이 설정되어 있지 않습니다." }), {
@@ -165,7 +165,7 @@ export default {
             "anthropic-version": "2026-10-21",
           },
           body: JSON.stringify({
-            model: "claude-sonnet-5-5",
+            model: "claude-haiku-5-5",
             max_tokens: 1024,
             output_config: { effort: "low" },
             messages: [{
