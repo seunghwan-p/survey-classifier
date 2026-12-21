@@ -187,7 +187,11 @@
             <span id="groupsSummaryBadge" class="px-2 py-0.5 text-xs font-semibold bg-slate-100 text-slate-700 rounded-full">0세트 · 총 0장</span>
             <span id="groupCountBadge" class="hidden">0</span>
           </div>
-          <div class="flex items-center gap-3">
+          <div class="flex items-center gap-2 sm:gap-3 flex-wrap">
+            <button onclick="extractTemplateFromFirstGroup()" id="extractFromFirstGroupBtn" class="hidden inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-violet-700 bg-violet-50 border border-violet-200 rounded-lg hover:bg-violet-100 transition-colors">
+              <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+              <span>첫 묶음으로 양식 생성</span>
+            </button>
             <button onclick="openFirstPageGridModal()" id="openFirstPageGridBtn" class="hidden inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-brand-700 bg-brand-50 border border-brand-200 rounded-lg hover:bg-brand-100 transition-colors">
               <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i>
               <span>1p 모아보기 (밀림 점검)</span>
@@ -354,14 +358,9 @@
       <div class="px-5 py-4 bg-white border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>
           <h3 class="text-base font-bold text-slate-900">설문 양식 설정</h3>
-          <p class="text-xs text-slate-500 mt-0.5">양식을 불러오거나 스캔 PDF로 새 양식을 자동 생성할 수 있습니다.</p>
+          <p class="text-xs text-slate-500 mt-0.5">저장된 양식 JSON을 불러오거나 문항·페이지 수를 직접 편집할 수 있습니다.</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <button id="autoExtractTemplateBtn" onclick="triggerAutoExtractTemplate()" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-brand-700 bg-brand-50 border border-brand-200 rounded-lg hover:bg-brand-100 transition-colors">
-            <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
-            AI 양식 자동 생성
-          </button>
-          <input type="file" id="templateExtractInput" accept="image/png,image/jpeg,image/webp,.pdf" multiple class="hidden" onchange="handleAutoExtractTemplateFiles(event)" />
           <div class="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
             <button onclick="saveTemplateJson()" class="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-white rounded-md transition-all">저장</button>
             <button onclick="triggerLoadTemplate()" class="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-white rounded-md transition-all">불러오기</button>
@@ -1262,73 +1261,41 @@
       if (input) input.click();
     }
 
-    function triggerAutoExtractTemplate() {
-      const input = document.getElementById('templateExtractInput');
-      if (input) input.click();
-    }
+    async function extractTemplateFromFirstGroup() {
+      const firstGroup = state.groups?.[0];
+      const realFiles = (firstGroup?.files || []).filter(f => f && !f.isBlankPlaceholder && f.dataUrl);
+      if (!realFiles.length) {
+        showToast('먼저 스캔 PDF나 이미지를 올려 첫 번째 묶음을 만들어 주세요.', 'error');
+        return;
+      }
 
-    async function handleAutoExtractTemplateFiles(event) {
-      const fileList = Array.from(event.target.files || []).sort((a, b) =>
-        a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
-      );
-      event.target.value = '';
-      if (!fileList.length) return;
-
-      const btn = document.getElementById('autoExtractTemplateBtn');
+      const btn = document.getElementById('extractFromFirstGroupBtn');
       const prevHtml = btn ? btn.innerHTML : '';
       if (btn) {
         btn.disabled = true;
-        btn.innerHTML = '<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i> AI 분석 중...';
-        lucide.createIcons();
+        btn.innerHTML = '<i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i><span>AI 분석 준비...</span>';
+        if (window.lucide) lucide.createIcons();
       }
 
       try {
+        const targetFiles = realFiles.slice(0, 20);
         const pages = [];
-        for (const f of fileList) {
-          const isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
-          if (isPdf) {
-            if (!window.pdfjsLib) throw new Error('PDF.js 로더가 아직 준비되지 않았습니다.');
-            const buf = await f.arrayBuffer();
-            const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
-            const maxPages = Math.min(20, pdf.numPages);
-            for (let p = 1; p <= maxPages; p++) {
-              const page = await pdf.getPage(p);
-              const vp0 = page.getViewport({ scale: 1 });
-              const scale = Math.min(2, 1280 / Math.max(vp0.width, vp0.height));
-              const vp = page.getViewport({ scale });
-              const canvas = document.createElement('canvas');
-              canvas.width = Math.round(vp.width);
-              canvas.height = Math.round(vp.height);
-              const ctx = canvas.getContext('2d');
-              await page.render({ canvasContext: ctx, viewport: vp }).promise;
-              const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-              pages.push({ page: pages.length + 1, media_type: 'image/jpeg', data: dataUrl.split(',')[1] });
-              page.cleanup();
-              canvas.width = 0; canvas.height = 0;
-              if (pages.length >= 20) break;
-            }
-          } else if (f.type.startsWith('image/')) {
-            const dataUrl = await new Promise((res, rej) => {
-              const r = new FileReader();
-              r.onload = () => res(r.result);
-              r.onerror = () => rej(new Error(`${f.name} 읽기 실패`));
-              r.readAsDataURL(f);
-            });
-            const { format, base64Data } = await prepareImageForApi(dataUrl, 1280);
-            pages.push({ page: pages.length + 1, media_type: `image/${format === 'jpg' ? 'jpeg' : format}`, data: base64Data });
-          }
-          if (pages.length >= 20) break;
+        for (const f of targetFiles) {
+          const { format, base64Data } = await prepareImageForApi(f.dataUrl, 1280);
+          pages.push({
+            page: pages.length + 1,
+            media_type: `image/${format === 'jpg' ? 'jpeg' : format}`,
+            data: base64Data,
+          });
         }
-
-        if (!pages.length) throw new Error('분석할 설문지 이미지 또는 PDF를 찾지 못했습니다.');
-        await runAiTemplateExtraction(pages, btn, false);
+        await runAiTemplateExtraction(pages, btn, true);
       } catch (err) {
         showToast(`AI 템플릿 생성 실패: ${err.message}`, 'error');
       } finally {
         if (btn) {
           btn.disabled = false;
           btn.innerHTML = prevHtml;
-          lucide.createIcons();
+          if (window.lucide) lucide.createIcons();
         }
       }
     }
@@ -1791,6 +1758,8 @@
       document.getElementById('clearFilesBtn').classList.toggle('hidden', state.files.length === 0);
       const gridBtn = document.getElementById('openFirstPageGridBtn');
       if (gridBtn) gridBtn.classList.toggle('hidden', count === 0);
+      const extractBtn = document.getElementById('extractFromFirstGroupBtn');
+      if (extractBtn) extractBtn.classList.toggle('hidden', count === 0);
       document.getElementById('startClassifyBtn').disabled = count === 0;
 
       const container = document.getElementById('groupsContainer');
