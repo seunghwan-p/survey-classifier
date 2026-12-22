@@ -155,6 +155,13 @@
           <p class="text-xs text-slate-500 mt-0.5">일괄 스캔 PDF 또는 이미지를 올리면 자동으로 응답자별 세트로 묶어 판독합니다.</p>
         </div>
         <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <div class="inline-flex items-center gap-1 bg-slate-50 border border-slate-200/90 rounded-lg px-2 py-1" title="응답자 1명의 설문지 총 페이지 수 (1~40)">
+            <span class="text-[11px] font-semibold text-slate-600 mr-0.5 whitespace-nowrap">1세트</span>
+            <button type="button" onclick="setTotalPages(state.totalPages - 1)" class="w-6 h-6 rounded-md bg-white border border-slate-200 hover:bg-slate-100 flex items-center justify-center text-xs font-bold text-slate-700 leading-none" aria-label="페이지 수 줄이기">-</button>
+            <input type="number" id="inlineTotalPagesInput" min="1" max="40" value="3" onchange="setTotalPages(parseInt(this.value, 10) || 1)" class="w-9 text-center text-xs font-bold text-slate-900 bg-transparent focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none" aria-label="1세트당 페이지 수" />
+            <span class="text-[11px] font-semibold text-slate-600 -ml-1 mr-0.5">p</span>
+            <button type="button" onclick="setTotalPages(state.totalPages + 1)" class="w-6 h-6 rounded-md bg-white border border-slate-200 hover:bg-slate-100 flex items-center justify-center text-xs font-bold text-slate-700 leading-none" aria-label="페이지 수 늘리기">+</button>
+          </div>
           <div id="groupingModeDropdown" class="w-56"></div>
         </div>
       </div>
@@ -926,6 +933,14 @@
     let modelSelectDD = null;
     let reviewDropdownInstances = {};
 
+    function syncTotalPagesUI() {
+      if (totalPagesDD) totalPagesDD.setValue(String(state.totalPages));
+      const inlineInput = document.getElementById('inlineTotalPagesInput');
+      if (inlineInput && inlineInput.value !== String(state.totalPages)) {
+        inlineInput.value = String(state.totalPages);
+      }
+    }
+
     function renderTotalPagesDropdown() {
       totalPagesDD = createCustomDropdown({
         container: document.getElementById('totalPagesDropdown'),
@@ -940,12 +955,13 @@
         })),
         onChange: (val) => setTotalPages(Number(val)),
       });
+      syncTotalPagesUI();
     }
 
     function setTotalPages(n) {
-      const clamped = Math.max(1, Math.min(40, n));
+      const clamped = Math.max(1, Math.min(40, Number(n) || 1));
       state.totalPages = clamped;
-      if (totalPagesDD) totalPagesDD.setValue(String(clamped));
+      syncTotalPagesUI();
       state.questions.forEach(q => {
         if (q.page > clamped) q.page = clamped;
       });
@@ -1448,7 +1464,7 @@
       state.questions = mergedQuestions;
       state.skipRules = normalizeSkipRules(mergedSkipRules);
 
-      if (totalPagesDD) totalPagesDD.setValue(String(state.totalPages));
+      syncTotalPagesUI();
       renderQuestions();
       renderSkipRules();
       renderGroupingModeDropdown();
@@ -1482,7 +1498,7 @@
           }
           state.questions = data.questions;
           state.skipRules = normalizeSkipRules(data.skipRules);
-          if (totalPagesDD) totalPagesDD.setValue(String(state.totalPages));
+          syncTotalPagesUI();
           renderQuestions();
           renderSkipRules();
           renderGroupingModeDropdown();
@@ -1555,7 +1571,7 @@
 
     function resetDefaultQuestions() {
       state.totalPages = 3;
-      if (totalPagesDD) totalPagesDD.setValue('3');
+      syncTotalPagesUI();
       state.questions = JSON.parse(JSON.stringify(DEFAULT_QUESTIONS));
       state.skipRules = [];
       renderQuestions();
