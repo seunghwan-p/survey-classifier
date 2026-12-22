@@ -390,6 +390,23 @@
           </div>
         </div>
 
+        <div class="bg-white border border-slate-200/90 rounded-xl p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div class="flex items-center gap-2">
+                <h4 class="text-xs sm:text-sm font-bold text-slate-900">분기 규칙 (조건부 건너뛰기)</h4>
+                <span id="skipRulesCountBadge" class="px-2 py-0.5 text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200 rounded-full">0개</span>
+              </div>
+              <p class="text-[11px] text-slate-500 mt-0.5">특정 문항의 답에 따라 뒤쪽 페이지나 문항을 API 호출 없이 자동으로 <span class="font-semibold text-slate-700">해당없음</span> 처리합니다. (첫 묶음 양식 생성 시 인쇄된 이동 안내를 자동 추출)</p>
+            </div>
+            <button type="button" onclick="addSkipRule()" class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 transition-colors shrink-0">
+              <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+              규칙 추가
+            </button>
+          </div>
+          <div id="skipRulesList" class="space-y-2"></div>
+        </div>
+
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div class="flex items-center gap-1.5 flex-wrap" id="questionPageFilterBar"></div>
           <div class="flex items-center gap-2 shrink-0">
@@ -837,6 +854,7 @@
         concurrency: 8,
       },
       questions: JSON.parse(JSON.stringify(DEFAULT_QUESTIONS)),
+      skipRules: [], // { id, sourceQuestionId, operator: 'equals'|'not_equals', triggerValue, targetType: 'page'|'question', targets: [], label, enabled, note }
       files: [],    // { id, name, size, dataUrl, rotation: 0|90|180|270, respondentId?, pageNum?, isSample, sampleMeta? }
       groups: [],   // { respondentId, pages: [{ pageNum, file }], missingPages: [] }
       results: [],  // { respondentId, pageCount, expectedPages, missingPages, pagesMap: { [pageNum]: file }, answers: { [qid]: { value, confidence } }, status, memo }
@@ -868,7 +886,8 @@
     // ---- Workspace Navigation & Template Modal ----
     function openTemplateModal() {
       document.getElementById('templateModal').classList.remove('hidden');
-      lucide.createIcons();
+      renderSkipRules();
+      if (window.lucide) lucide.createIcons();
     }
 
     function closeTemplateModal() {
@@ -877,7 +896,8 @@
 
     function updateHeaderTemplateSummary() {
       const el = document.getElementById('headerTemplateSummary');
-      if (el) el.textContent = `양식: ${state.totalPages}p · ${state.questions.length}문항`;
+      const activeRules = (state.skipRules || []).filter(r => r && r.enabled !== false).length;
+      if (el) el.textContent = `양식: ${state.totalPages}p · ${state.questions.length}문항${activeRules ? ` · 분기 ${activeRules}` : ''}`;
     }
 
     function switchTab(tabNum) {
@@ -1253,6 +1273,7 @@
           choiceThreshold: state.settings.choiceThreshold,
         },
         questions: state.questions,
+        skipRules: state.skipRules || [],
       };
       const blob = new Blob([JSON.stringify(template, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -1336,7 +1357,11 @@
           if (!resp.ok || !data.template || !Array.isArray(data.template.questions)) {
             throw new Error(data.error || `${p.page}p HTTP ${resp.status} — Worker에 ANTHROPIC_API_KEY와 최신 worker.js가 적용되었는지 확인하세요.`);
           }
-          pageResults[idx] = { page: p.page, questions: data.template.questions };
+          pageResults[idx] = {
+            page: p.page,
+            questions: data.template.questions,
+            skipRules: Array.isArray(data.template.skipRules) ? data.template.skipRules : [],
+          };
           if (btn) {
             const doneCount = pageResults.filter(Boolean).length;
             btn.innerHTML = `<i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i> AI 분석 (${doneCount}/${pages.length}p)`;
@@ -1349,12 +1374,16 @@
 
       const seenIds = new Set();
       const mergedQuestions = [];
+      const mergedSkipRules = [];
       for (const pr of pageResults) {
+        const idMap = new Map();
         for (let i = 0; i < pr.questions.length; i++) {
           const q = pr.questions[i];
-          let qid = String(q.id || `q_p${pr.page}_${i + 1}`).trim();
+          const origId = String(q.id || `q_p${pr.page}_${i + 1}`).trim();
+          let qid = origId;
           if (seenIds.has(qid)) qid = `${qid}_p${pr.page}_${i + 1}`;
           seenIds.add(qid);
+          idMap.set(origId, qid);
           mergedQuestions.push({
             id: qid,
             title: String(q.title || `문항 ${mergedQuestions.length + 1}`).trim(),
@@ -1366,17 +1395,43 @@
             ...(q.hint ? { hint: String(q.hint) } : {}),
           });
         }
+        if (Array.isArray(pr.skipRules)) {
+          pr.skipRules.forEach((sr, sIdx) => {
+            if (!sr || !sr.sourceQuestionId) return;
+            const rawSrc = String(sr.sourceQuestionId).trim();
+            const mappedSrc = idMap.get(rawSrc) || rawSrc;
+            const ruleTargetType = sr.targetType === 'question' ? 'question' : 'page';
+            const rawTargets = Array.isArray(sr.targets) ? sr.targets.map(t => String(t).trim()).filter(Boolean) : [];
+            const mappedTargets = ruleTargetType === 'question'
+              ? rawTargets.map(t => idMap.get(t) || t)
+              : rawTargets;
+            mergedSkipRules.push({
+              id: `sr_p${pr.page}_${sIdx + 1}`,
+              sourceQuestionId: mappedSrc,
+              operator: sr.operator === 'not_equals' ? 'not_equals' : 'equals',
+              triggerValue: String(sr.triggerValue ?? '').trim(),
+              targetType: ruleTargetType,
+              targets: mappedTargets,
+              label: String(sr.label || '해당없음').trim() || '해당없음',
+              enabled: true,
+              note: sr.note ? String(sr.note).trim() : '',
+            });
+          });
+        }
       }
 
       state.totalPages = pages.length;
       state.questions = mergedQuestions;
+      state.skipRules = normalizeSkipRules(mergedSkipRules);
 
       if (totalPagesDD) totalPagesDD.setValue(String(state.totalPages));
       renderQuestions();
+      renderSkipRules();
       renderGroupingModeDropdown();
       regroupFiles();
       saveMetaToLocal();
-      showToast(`AI가 ${state.totalPages}페이지 · ${state.questions.length}개 문항 템플릿을 자동 생성했습니다! 확인 후 분류를 실행하세요.`, 'success');
+      const ruleMsg = state.skipRules.length ? ` · 분기 규칙 ${state.skipRules.length}개` : '';
+      showToast(`AI가 ${state.totalPages}페이지 · ${state.questions.length}개 문항${ruleMsg} 템플릿을 자동 생성했습니다! 확인 후 분류를 실행하세요.`, 'success');
       if (switchToSetup) switchTab(1);
     }
 
@@ -1402,12 +1457,15 @@
             if (typeof data.settings.choiceThreshold === 'number') state.settings.choiceThreshold = data.settings.choiceThreshold;
           }
           state.questions = data.questions;
+          state.skipRules = normalizeSkipRules(data.skipRules);
           if (totalPagesDD) totalPagesDD.setValue(String(state.totalPages));
           renderQuestions();
+          renderSkipRules();
           renderGroupingModeDropdown();
           regroupFiles();
           saveMetaToLocal();
-          showToast(`템플릿(${state.questions.length}개 문항, ${state.totalPages}페이지)을 불러왔습니다.`, 'success');
+          const ruleMsg = state.skipRules.length ? `, 분기 ${state.skipRules.length}개` : '';
+          showToast(`템플릿(${state.questions.length}개 문항, ${state.totalPages}페이지${ruleMsg})을 불러왔습니다.`, 'success');
         } catch (err) {
           showToast(`템플릿 불러오기 실패: ${err.message}`, 'error');
         }
@@ -1475,10 +1533,176 @@
       state.totalPages = 3;
       if (totalPagesDD) totalPagesDD.setValue('3');
       state.questions = JSON.parse(JSON.stringify(DEFAULT_QUESTIONS));
+      state.skipRules = [];
       renderQuestions();
+      renderSkipRules();
       renderGroupingModeDropdown();
       saveMetaToLocal();
       showToast('기본 예시 5문항으로 초기화되었습니다.');
+    }
+
+    // ---- Skip Rules (Conditional Branching) ----
+    function normalizeSkipRules(raw) {
+      if (!Array.isArray(raw)) return [];
+      return raw.map((r, i) => ({
+        id: String(r?.id || `sr_${Date.now()}_${i}`),
+        sourceQuestionId: String(r?.sourceQuestionId || '').trim(),
+        operator: r?.operator === 'not_equals' ? 'not_equals' : 'equals',
+        triggerValue: String(r?.triggerValue ?? '').trim(),
+        targetType: r?.targetType === 'question' ? 'question' : 'page',
+        targets: Array.isArray(r?.targets)
+          ? r.targets.map(t => String(t).trim()).filter(Boolean)
+          : String(r?.targets || '').split(',').map(t => t.trim()).filter(Boolean),
+        label: String(r?.label || '해당없음').trim() || '해당없음',
+        enabled: r?.enabled !== false,
+        note: r?.note ? String(r.note).trim() : '',
+      })).filter(r => r.sourceQuestionId || r.targets.length || r.note);
+    }
+
+    function addSkipRule() {
+      const defaultSrc = state.questions[0]?.id || '';
+      const defaultTarget = state.totalPages >= 2 ? [String(state.totalPages)] : [];
+      state.skipRules = state.skipRules || [];
+      state.skipRules.push({
+        id: `sr_${Date.now()}_${state.skipRules.length}`,
+        sourceQuestionId: defaultSrc,
+        operator: 'equals',
+        triggerValue: '1',
+        targetType: 'page',
+        targets: defaultTarget,
+        label: '해당없음',
+        enabled: true,
+        note: '',
+      });
+      renderSkipRules();
+      updateHeaderTemplateSummary();
+      saveMetaToLocal();
+    }
+
+    function removeSkipRule(idx) {
+      if (!Array.isArray(state.skipRules)) return;
+      state.skipRules.splice(idx, 1);
+      renderSkipRules();
+      updateHeaderTemplateSummary();
+      saveMetaToLocal();
+    }
+
+    function updateSkipRule(idx, field, value) {
+      const rule = state.skipRules?.[idx];
+      if (!rule) return;
+      if (field === 'enabled') {
+        rule.enabled = Boolean(value);
+      } else if (field === 'targets') {
+        rule.targets = String(value || '').split(',').map(s => s.trim()).filter(Boolean);
+      } else if (field === 'label') {
+        rule.label = String(value || '').trim() || '해당없음';
+      } else {
+        rule[field] = String(value || '').trim();
+      }
+      updateHeaderTemplateSummary();
+      saveMetaToLocal();
+      if (field === 'enabled' || field === 'targetType') {
+        renderSkipRules();
+      }
+    }
+
+    function renderSkipRules() {
+      const container = document.getElementById('skipRulesList');
+      const badge = document.getElementById('skipRulesCountBadge');
+      const rules = state.skipRules || [];
+      const activeCount = rules.filter(r => r && r.enabled !== false).length;
+      if (badge) badge.textContent = activeCount === rules.length ? `${rules.length}개` : `${activeCount}/${rules.length}개 활성`;
+      if (!container) return;
+
+      if (!rules.length) {
+        container.innerHTML = `<div class="text-[11px] text-slate-400 bg-slate-50 border border-dashed border-slate-200 rounded-lg px-3 py-2.5">등록된 분기 규칙이 없습니다. 필요한 경우 위 <strong>규칙 추가</strong>를 누르세요.</div>`;
+        return;
+      }
+
+      const qOptions = state.questions.map(q => ({
+        value: q.id,
+        label: `${q.id} (${q.page}p) ${q.title.length > 18 ? q.title.slice(0, 18) + '…' : q.title}`,
+      }));
+
+      container.innerHTML = rules.map((r, idx) => {
+        const hasSrc = qOptions.some(o => o.value === r.sourceQuestionId);
+        const optionsHtml = (hasSrc ? qOptions : [{ value: r.sourceQuestionId, label: `${r.sourceQuestionId || '선택'} (미일치)` }, ...qOptions])
+          .map(o => `<option value="${escapeHtml(o.value)}" ${o.value === r.sourceQuestionId ? 'selected' : ''}>${escapeHtml(o.label)}</option>`)
+          .join('');
+        const targetPlaceholder = r.targetType === 'question' ? '예: q2, q3' : '예: 2, 3';
+        const targetsVal = (r.targets || []).join(', ');
+        return `
+          <div class="border ${r.enabled ? 'border-amber-200/90 bg-amber-50/40' : 'border-slate-200 bg-slate-50 opacity-70'} rounded-xl p-2.5 space-y-1.5">
+            <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <input type="checkbox" ${r.enabled ? 'checked' : ''} onchange="updateSkipRule(${idx}, 'enabled', this.checked)" class="rounded border-slate-300 text-amber-600 focus:ring-amber-500" title="규칙 사용" />
+              <span class="font-semibold text-slate-600">만약</span>
+              <select onchange="updateSkipRule(${idx}, 'sourceQuestionId', this.value)" class="max-w-[190px] px-2 py-1 bg-white border border-slate-200 rounded-md text-[11px] font-medium text-slate-800">${optionsHtml}</select>
+              <select onchange="updateSkipRule(${idx}, 'operator', this.value)" class="px-1.5 py-1 bg-white border border-slate-200 rounded-md text-[11px] font-semibold text-slate-700">
+                <option value="equals" ${r.operator !== 'not_equals' ? 'selected' : ''}>=</option>
+                <option value="not_equals" ${r.operator === 'not_equals' ? 'selected' : ''}>≠</option>
+              </select>
+              <input type="text" value="${escapeHtml(r.triggerValue || '')}" oninput="updateSkipRule(${idx}, 'triggerValue', this.value)" placeholder="값 (예: 1)" class="w-20 px-2 py-1 bg-white border border-slate-200 rounded-md text-[11px] font-mono text-slate-800" title="쉼표로 여러 값 입력 가능" />
+              <span class="font-semibold text-slate-600">이면</span>
+              <select onchange="updateSkipRule(${idx}, 'targetType', this.value)" class="px-2 py-1 bg-white border border-slate-200 rounded-md text-[11px] font-medium text-slate-800">
+                <option value="page" ${r.targetType !== 'question' ? 'selected' : ''}>페이지 건너뛰기</option>
+                <option value="question" ${r.targetType === 'question' ? 'selected' : ''}>문항 건너뛰기</option>
+              </select>
+              <input type="text" value="${escapeHtml(targetsVal)}" oninput="updateSkipRule(${idx}, 'targets', this.value)" placeholder="${targetPlaceholder}" class="w-24 px-2 py-1 bg-white border border-slate-200 rounded-md text-[11px] font-mono text-slate-800" />
+              <span class="text-slate-500">→</span>
+              <input type="text" value="${escapeHtml(r.label || '해당없음')}" oninput="updateSkipRule(${idx}, 'label', this.value)" placeholder="해당없음" class="w-20 px-2 py-1 bg-white border border-slate-200 rounded-md text-[11px] text-slate-700" title="자동 입력할 텍스트" />
+              <button type="button" onclick="removeSkipRule(${idx})" class="ml-auto p-1 text-slate-400 hover:text-rose-600 rounded-md hover:bg-rose-50" title="규칙 삭제">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+            ${r.note ? `<div class="text-[10px] text-amber-800/80 pl-5">AI 추출 메모: ${escapeHtml(r.note)}</div>` : ''}
+          </div>
+        `;
+      }).join('');
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function evaluateSkipRuleMatch(rule, answers) {
+      if (!rule || rule.enabled === false || !rule.sourceQuestionId || !rule.triggerValue) return false;
+      const ansObj = answers?.[rule.sourceQuestionId];
+      if (!ansObj) return false;
+      const rawVal = String(ansObj.value ?? '').trim();
+      if (!rawVal || ['페이지 누락', 'API 오류', '미체크', '판독불가'].includes(rawVal)) return false;
+      const triggers = String(rule.triggerValue).split(',').map(s => s.trim()).filter(Boolean);
+      if (!triggers.length) return false;
+      const selectedValues = rawVal.split(',').map(s => s.trim()).filter(Boolean);
+      const anyMatched = triggers.some(t => rawVal === t || selectedValues.includes(t));
+      return rule.operator === 'not_equals' ? !anyMatched : anyMatched;
+    }
+
+    function applySkipRulesForGroup(gs, enabledRules) {
+      const skippedPages = new Set();
+      const skippedQuestionIds = new Set();
+      const qById = new Map(state.questions.map(q => [q.id, q]));
+
+      enabledRules.forEach(rule => {
+        if (!evaluateSkipRuleMatch(rule, gs.answers)) return;
+        const label = rule.label || '해당없음';
+        if (rule.targetType === 'page') {
+          (rule.targets || []).forEach(t => {
+            const pNum = Number(t);
+            if (!Number.isFinite(pNum)) return;
+            skippedPages.add(pNum);
+            state.questions.filter(q => q.page === pNum).forEach(q => {
+              gs.answers[q.id] = { value: label, confidence: 1, page: pNum, skippedBy: rule.id };
+              skippedQuestionIds.add(q.id);
+            });
+          });
+        } else {
+          (rule.targets || []).forEach(qid => {
+            const q = qById.get(qid);
+            if (!q) return;
+            gs.answers[q.id] = { value: label, confidence: 1, page: q.page, skippedBy: rule.id };
+            skippedQuestionIds.add(q.id);
+          });
+        }
+      });
+
+      return { skippedPages, skippedQuestionIds };
     }
 
     function buildPageBasedPayload() {
@@ -2508,12 +2732,24 @@
           ? Number(state.settings.concurrency)
           : 8;
         const uniquePages = [...new Set(state.questions.map(q => q.page))];
+        const enabledSkipRules = (state.skipRules || []).filter(r =>
+          r && r.enabled !== false && r.sourceQuestionId && r.triggerValue && (r.targets || []).length > 0
+        );
+        const qPageMap = new Map(state.questions.map(q => [q.id, q.page]));
+        const sourcePageSet = new Set();
+        enabledSkipRules.forEach(r => {
+          const sp = qPageMap.get(r.sourceQuestionId);
+          if (sp != null) sourcePageSet.add(sp);
+        });
+        const hasSkipPhase = enabledSkipRules.length > 0 && sourcePageSet.size > 0;
+
         const groupStates = state.groups.map((g) => {
           const pagesMap = {};
           g.pages.forEach(p => { pagesMap[p.pageNum] = p.file; });
           const answers = {};
           let hasReviewIssue = false;
-          const pendingPages = [];
+          const phase1Pages = [];
+          const phase2Pages = [];
           uniquePages.forEach((pNum) => {
             const pageQs = state.questions.filter(q => q.page === pNum);
             const file = pagesMap[pNum];
@@ -2521,8 +2757,10 @@
               pageQs.forEach(q => {
                 answers[q.id] = { value: '페이지 누락', confidence: 0, page: pNum };
               });
+            } else if (hasSkipPhase && !sourcePageSet.has(pNum)) {
+              phase2Pages.push({ pNum, file, pageQs });
             } else {
-              pendingPages.push({ pNum, file, pageQs });
+              phase1Pages.push({ pNum, file, pageQs });
             }
           });
           return {
@@ -2530,22 +2768,26 @@
             pagesMap,
             answers,
             hasReviewIssue,
-            remaining: pendingPages.length,
-            pendingPages,
+            phase1Remaining: phase1Pages.length,
+            remaining: phase1Pages.length + phase2Pages.length,
+            phase1Pages,
+            phase2Pages,
+            phase2Scheduled: !hasSkipPhase,
           };
         });
 
         const tasks = [];
         groupStates.forEach((gs, rIdx) => {
-          gs.pendingPages.forEach((pTask) => {
+          gs.phase1Pages.forEach((pTask) => {
             tasks.push({ rIdx, ...pTask });
           });
         });
 
         const resultsByGroup = new Array(total).fill(null);
         let completedPages = 0;
+        let skippedPageCount = 0;
         let completedGroups = 0;
-        const totalPagesToCall = tasks.length;
+        let totalPagesToCall = tasks.length + groupStates.reduce((acc, gs) => acc + (hasSkipPhase ? gs.phase2Pages.length : 0), 0);
 
         const finalizeGroup = (rIdx) => {
           const gs = groupStates[rIdx];
@@ -2568,27 +2810,69 @@
           saveMetaToLocal();
         };
 
-        // API 호출할 페이지가 하나도 없는 응답자 즉시 확정
+        const schedulePhase2IfReady = (rIdx) => {
+          const gs = groupStates[rIdx];
+          if (gs.phase2Scheduled || gs.phase1Remaining > 0) return;
+          gs.phase2Scheduled = true;
+          const { skippedPages } = applySkipRulesForGroup(gs, enabledSkipRules);
+          const toRun = [];
+          gs.phase2Pages.forEach(pTask => {
+            const allQsSkipped = pTask.pageQs.every(q => gs.answers[q.id]?.skippedBy);
+            if (skippedPages.has(pTask.pNum) || allQsSkipped) {
+              skippedPageCount++;
+              gs.remaining--;
+              totalPagesToCall = Math.max(completedPages, totalPagesToCall - 1);
+            } else {
+              const filteredQs = pTask.pageQs.filter(q => !gs.answers[q.id]?.skippedBy);
+              toRun.push({ rIdx, ...pTask, pageQs: filteredQs });
+            }
+          });
+          if (toRun.length) {
+            tasks.push(...toRun);
+          } else if (gs.remaining === 0) {
+            finalizeGroup(rIdx);
+          }
+        };
+
+        // API 호출할 1단계 페이지가 하나도 없는 응답자 처리
         groupStates.forEach((gs, rIdx) => {
-          if (gs.remaining === 0) finalizeGroup(rIdx);
+          if (hasSkipPhase && gs.phase1Remaining === 0) {
+            schedulePhase2IfReady(rIdx);
+          } else if (gs.remaining === 0) {
+            finalizeGroup(rIdx);
+          }
         });
 
         const updateProgressUi = () => {
           const pct = totalPagesToCall > 0
             ? Math.round((completedPages / totalPagesToCall) * 100)
             : 100;
-          statusText.textContent = `[실제 API · 동시 ${concurrency}개] 페이지 ${completedPages}/${totalPagesToCall} · 응답자 ${completedGroups}/${total}명 완료`;
+          const skipSuffix = skippedPageCount > 0 ? ` · 건너뜀 ${skippedPageCount}장` : '';
+          statusText.textContent = `[실제 API · 동시 ${concurrency}개] 페이지 ${completedPages}/${totalPagesToCall}${skipSuffix} · 응답자 ${completedGroups}/${total}명 완료`;
           bar.style.width = `${pct}%`;
           pctText.textContent = `${pct}%`;
         };
         updateProgressUi();
 
         let nextTaskIdx = 0;
-        const workerCount = Math.min(concurrency, Math.max(1, tasks.length));
+        let activeWorkers = 0;
+        let wakeWaiters = [];
+        const notifyWorkers = () => {
+          const fns = wakeWaiters;
+          wakeWaiters = [];
+          fns.forEach(fn => fn());
+        };
+        const workerCount = Math.min(concurrency, Math.max(1, totalPagesToCall));
         const workers = Array.from({ length: workerCount }, async () => {
           while (!batchAborted) {
             const idx = nextTaskIdx++;
-            if (idx >= tasks.length) break;
+            if (idx >= tasks.length) {
+              nextTaskIdx--;
+              if (activeWorkers === 0 || completedGroups >= total) break;
+              await new Promise(resolve => wakeWaiters.push(resolve));
+              continue;
+            }
+            activeWorkers++;
             const task = tasks[idx];
             const gs = groupStates[task.rIdx];
             try {
@@ -2602,13 +2886,21 @@
               if (!firstErrorMsg) firstErrorMsg = err.message;
               gs.hasReviewIssue = true;
               task.pageQs.forEach(q => {
-                gs.answers[q.id] = { value: 'API 오류', confidence: 0, page: task.pNum };
+                if (!gs.answers[q.id]?.skippedBy) {
+                  gs.answers[q.id] = { value: 'API 오류', confidence: 0, page: task.pNum };
+                }
               });
             } finally {
+              activeWorkers--;
               completedPages++;
+              if (!gs.phase2Scheduled) gs.phase1Remaining--;
               gs.remaining--;
+              if (!gs.phase2Scheduled && gs.phase1Remaining === 0) {
+                schedulePhase2IfReady(task.rIdx);
+              }
               if (gs.remaining === 0) finalizeGroup(task.rIdx);
               updateProgressUi();
+              notifyWorkers();
             }
           }
         });
@@ -3318,6 +3610,7 @@
           totalPages: state.totalPages,
           groupingMode: state.groupingMode,
           questions: state.questions,
+          skipRules: state.skipRules || [],
           settings: state.settings,
           results: compactResults,
           savedAt: Date.now(),
@@ -3368,6 +3661,7 @@
           if (typeof snap.totalPages === 'number') state.totalPages = snap.totalPages;
           if (snap.groupingMode === 'filename' || snap.groupingMode === 'fixed') state.groupingMode = snap.groupingMode;
           if (Array.isArray(snap.questions) && snap.questions.length) state.questions = snap.questions;
+          if (Array.isArray(snap.skipRules)) state.skipRules = normalizeSkipRules(snap.skipRules);
           if (snap.settings && typeof snap.settings === 'object') {
             state.settings = { ...state.settings, ...snap.settings };
           }
@@ -3401,6 +3695,7 @@
       renderTotalPagesDropdown();
       renderGroupingModeDropdown();
       renderQuestions();
+      renderSkipRules();
       updateGroupingModeUI();
       regroupFiles();
 
