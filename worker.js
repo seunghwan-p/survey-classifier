@@ -43,7 +43,61 @@ export default {
 
     const url = new URL(request.url);
 
-    // Claude Sonnet 5.5 기반 휴대전화 번호 2차 폴백 판독 엔드포인트
+    // 공통 Claude 이미지 판독 호출 헬퍼 (JSON 응답 파싱 포함, effort 기본값 사용)
+    const callClaudeJson = async ({ model, maxTokens, img, prompt }) => {
+      const resp = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": env.ANTHROPIC_API_KEY,
+          "anthropic-version": "2026-10-21",
+        },
+        body: JSON.stringify({
+          model,
+          max_tokens: maxTokens,
+          messages: [{
+            role: "user",
+            content: [
+              {
+                type: "image",
+                source: {
+                  type: "base64",
+                  media_type: img.media_type || "image/jpeg",
+                  data: img.data,
+                },
+              },
+              {
+                type: "text",
+                text: prompt,
+              },
+            ],
+          }],
+        }),
+      });
+
+      const text = await resp.text();
+      if (!resp.ok) {
+        const err = new Error(`Claude API 오류 (${resp.status})`);
+        err.status = resp.status;
+        err.detail = text;
+        throw err;
+      }
+
+      const data = JSON.parse(text);
+      const rawText = (data.content || [])
+        .filter((b) => b.type === "text")
+        .map((b) => b.text)
+        .join("\n")
+        .trim()
+        .replace(/^```json\s*/i, "")
+        .replace(/^```\s*/i, "")
+        .replace(/\s*```$/, "")
+        .trim();
+
+      return { parsed: JSON.parse(rawText), model: data.model || model };
+    };
+
+    // 휴대전화 번호 2단계 판독 엔드포인트 (1차 Haiku 5.5 -> 불확실 시 2차 Opus 5.5)
     if (url.pathname === "/read-phone") {
       if (!env.ANTHROPIC_API_KEY) {
         return new Response(JSON.stringify({ error: "Worker에 ANTHROPIC_API_KEY 시크릿이 설정되어 있지 않습니다." }), {
@@ -62,31 +116,7 @@ export default {
           });
         }
         const hintLine = reqData.hint ? `\n추가 힌트: ${String(reqData.hint).slice(0, 200)}` : "";
-        const claudeResp = await fetch("https://api.anthropic.com/v1/messages", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-api-key": env.ANTHROPIC_API_KEY,
-            "anthropic-version": "2026-10-21",
-          },
-          body: JSON.stringify({
-            model: "claude-haiku-5-5",
-            max_tokens: 256,
-            output_config: { effort: "low" },
-            messages: [{
-              role: "user",
-              content: [
-                {
-                  type: "image",
-                  source: {
-                    type: "base64",
-                    media_type: img.media_type || "image/jpeg",
-                    data: img.data,
-                  },
-                },
-                {
-                  type: "text",
-                  text: `설문지 휴대전화 번호 칸 이미지입니다. 손글씨로 적힌 010 휴대전화 번호를 정확히 읽어 JSON 객체 하나만 출력하세요.${hintLine}
+        const phonePrompt = `설문지 휴대전화 번호 칸 이미지입니다. 손글씨로 적힌 010 휴대전화 번호를 정확히 읽어 JSON 객체 하나만 출력하세요.${hintLine}
 
 출력 형식(JSON 외 설명·마크다운 금지):
 {"phone":"010-XXXX-YYYY","confidence":95}
@@ -94,37 +124,69 @@ export default {
 규칙:
 - 번호가 아예 비어 있으면 {"phone":"미작성","confidence":98}
 - 010-XXXX-YYYY 하이픈 포함 13자로 출력하세요. (앞자리가 .010 또는 010으로 시작하면 010으로 정규화)
-- 정말 판독이 불확실한 자리만 ?로 표기하고 confidence를 낮추세요(예: 65).`,
-                },
-              ],
-            }],
-          }),
+- 정말 판독이 불확실한 자리만 ?로 표기하고 confidence를 낮추세요(예: 65).`;
+
+        const normalizePhoneResult = (parsed) => ({
+          phone: String(parsed.phone || "판독불가").trim() || "판독불가",
+          confidence: Number(parsed.confidence ?? 0),
         });
 
-        const claudeText = await claudeResp.text();
-        if (!claudeResp.ok) {
-          return new Response(JSON.stringify({ error: `Claude API 오류 (${claudeResp.status})`, detail: claudeText }), {
-            status: claudeResp.status,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
+        let result = null;
+        let usedModel = "claude-haiku-5-5";
+        let escalated = false;
+        let needEscalate = false;
+
+        try {
+          const haikuRes = await callClaudeJson({
+            model: "claude-haiku-5-5",
+            maxTokens: 256,
+            img,
+            prompt: phonePrompt,
           });
+          result = normalizePhoneResult(haikuRes.parsed);
+          usedModel = haikuRes.model;
+          const isValidPhone = /^010-\d{4}-\d{4}$/.test(result.phone);
+          needEscalate = result.phone === "미작성"
+            ? result.confidence < 85
+            : (!isValidPhone || result.confidence < 90);
+        } catch (haikuErr) {
+          // Haiku 응답 JSON 파싱 실패 등에서는 Opus로 폴백 시도, API 4xx/5xx는 그대로 반환 가능하되 500 계열은 폴백
+          if (haikuErr.status && haikuErr.status < 500) {
+            return new Response(JSON.stringify({ error: haikuErr.message, detail: haikuErr.detail }), {
+              status: haikuErr.status,
+              headers: { ...corsHeaders, "Content-Type": "application/json" },
+            });
+          }
+          needEscalate = true;
         }
 
-        const claudeData = JSON.parse(claudeText);
-        const rawText = (claudeData.content || [])
-          .filter((b) => b.type === "text")
-          .map((b) => b.text)
-          .join("\n")
-          .trim()
-          .replace(/^```json\s*/i, "")
-          .replace(/^```\s*/i, "")
-          .replace(/\s*```$/, "")
-          .trim();
+        if (needEscalate) {
+          try {
+            const opusRes = await callClaudeJson({
+              model: "claude-opus-5-5",
+              maxTokens: 512,
+              img,
+              prompt: phonePrompt,
+            });
+            result = normalizePhoneResult(opusRes.parsed);
+            usedModel = opusRes.model;
+            escalated = true;
+          } catch (opusErr) {
+            if (!result) {
+              return new Response(JSON.stringify({ error: opusErr.message, detail: opusErr.detail }), {
+                status: opusErr.status || 500,
+                headers: { ...corsHeaders, "Content-Type": "application/json" },
+              });
+            }
+          }
+        }
 
-        const parsed = JSON.parse(rawText);
         return new Response(JSON.stringify({
           ok: true,
-          phone: String(parsed.phone || "판독불가"),
-          confidence: Number(parsed.confidence ?? 0),
+          phone: result.phone,
+          confidence: result.confidence,
+          model: usedModel,
+          escalated,
         }), {
           status: 200,
           headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -137,7 +199,7 @@ export default {
       }
     }
 
-    // Claude Haiku 5.5 기반 주관식 손글씨 판독 엔드포인트
+    // 주관식 손글씨 2단계 판독 엔드포인트 (1차 Haiku 5.5 -> 불확실 시 2차 Opus 5.5)
     if (url.pathname === "/read-text") {
       if (!env.ANTHROPIC_API_KEY) {
         return new Response(JSON.stringify({ error: "Worker에 ANTHROPIC_API_KEY 시크릿이 설정되어 있지 않습니다." }), {
@@ -157,31 +219,7 @@ export default {
         }
         const titleLine = reqData.title ? `\n문항: ${String(reqData.title).slice(0, 200)}` : "";
         const hintLine = reqData.hint ? `\n추가 힌트: ${String(reqData.hint).slice(0, 200)}` : "";
-        const claudeResp = await fetch("https://api.anthropic.com/v1/messages", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-api-key": env.ANTHROPIC_API_KEY,
-            "anthropic-version": "2026-10-21",
-          },
-          body: JSON.stringify({
-            model: "claude-haiku-5-5",
-            max_tokens: 1024,
-            output_config: { effort: "low" },
-            messages: [{
-              role: "user",
-              content: [
-                {
-                  type: "image",
-                  source: {
-                    type: "base64",
-                    media_type: img.media_type || "image/jpeg",
-                    data: img.data,
-                  },
-                },
-                {
-                  type: "text",
-                  text: `설문지 페이지 이미지입니다. 주관식 서술 칸에 응답자가 적은 손글씨 내용을 정확히 읽어 JSON 객체 하나만 출력하세요.${titleLine}${hintLine}
+        const textPrompt = `설문지 페이지 이미지입니다. 주관식 서술 칸에 응답자가 적은 손글씨 내용을 정확히 읽어 JSON 객체 하나만 출력하세요.${titleLine}${hintLine}
 
 출력 형식(JSON 외 설명·마크다운 금지):
 {"text":"읽은 손글씨 내용","confidence":90}
@@ -190,37 +228,68 @@ export default {
 - 손글씨가 전혀 없고 비어 있거나 취소선/아무 의미 없는 점·선만 있으면 {"text":"없음","confidence":98}
 - 인쇄된 안내 문구나 질문 제목은 제외하고 응답자가 직접 적은 손글씨만 그대로 옮기세요.
 - 줄바꿈이 있으면 공백 한 칸으로 이어 적으세요.
-- 알아보기 어려운 글자가 일부 있으면 추정하되 confidence를 낮추세요(예: 65).`,
-                },
-              ],
-            }],
-          }),
-        });
+- 알아보기 어려운 글자가 일부 있으면 추정하되 confidence를 낮추세요(예: 65).`;
 
-        const claudeText = await claudeResp.text();
-        if (!claudeResp.ok) {
-          return new Response(JSON.stringify({ error: `Claude API 오류 (${claudeResp.status})`, detail: claudeText }), {
-            status: claudeResp.status,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          });
-        }
-
-        const claudeData = JSON.parse(claudeText);
-        const rawText = (claudeData.content || [])
-          .filter((b) => b.type === "text")
-          .map((b) => b.text)
-          .join("\n")
-          .trim()
-          .replace(/^```json\s*/i, "")
-          .replace(/^```\s*/i, "")
-          .replace(/\s*```$/, "")
-          .trim();
-
-        const parsed = JSON.parse(rawText);
-        return new Response(JSON.stringify({
-          ok: true,
+        const normalizeTextResult = (parsed) => ({
           text: String(parsed.text || "확인 필요").trim() || "확인 필요",
           confidence: Number(parsed.confidence ?? 0),
+        });
+
+        let result = null;
+        let usedModel = "claude-haiku-5-5";
+        let escalated = false;
+        let needEscalate = false;
+
+        try {
+          const haikuRes = await callClaudeJson({
+            model: "claude-haiku-5-5",
+            maxTokens: 1024,
+            img,
+            prompt: textPrompt,
+          });
+          result = normalizeTextResult(haikuRes.parsed);
+          usedModel = haikuRes.model;
+          needEscalate = result.text === "판독불가"
+            || result.text === "확인 필요"
+            || result.text.includes("?")
+            || result.confidence < 85;
+        } catch (haikuErr) {
+          if (haikuErr.status && haikuErr.status < 500) {
+            return new Response(JSON.stringify({ error: haikuErr.message, detail: haikuErr.detail }), {
+              status: haikuErr.status,
+              headers: { ...corsHeaders, "Content-Type": "application/json" },
+            });
+          }
+          needEscalate = true;
+        }
+
+        if (needEscalate) {
+          try {
+            const opusRes = await callClaudeJson({
+              model: "claude-opus-5-5",
+              maxTokens: 1024,
+              img,
+              prompt: textPrompt,
+            });
+            result = normalizeTextResult(opusRes.parsed);
+            usedModel = opusRes.model;
+            escalated = true;
+          } catch (opusErr) {
+            if (!result) {
+              return new Response(JSON.stringify({ error: opusErr.message, detail: opusErr.detail }), {
+                status: opusErr.status || 500,
+                headers: { ...corsHeaders, "Content-Type": "application/json" },
+              });
+            }
+          }
+        }
+
+        return new Response(JSON.stringify({
+          ok: true,
+          text: result.text,
+          confidence: result.confidence,
+          model: usedModel,
+          escalated,
         }), {
           status: 200,
           headers: { ...corsHeaders, "Content-Type": "application/json" },
