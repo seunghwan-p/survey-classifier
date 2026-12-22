@@ -1273,7 +1273,9 @@
 
     async function extractTemplateFromFirstGroup() {
       const firstGroup = state.groups?.[0];
-      const realFiles = (firstGroup?.files || []).filter(f => f && !f.isBlankPlaceholder && f.dataUrl);
+      const realFiles = (firstGroup?.pages || [])
+        .map(p => p?.file)
+        .filter(f => f && !f.isBlankPlaceholder && f.dataUrl);
       if (!realFiles.length) {
         showToast('먼저 스캔 PDF나 이미지를 올려 첫 번째 묶음을 만들어 주세요.', 'error');
         return;
