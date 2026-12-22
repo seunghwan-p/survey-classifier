@@ -227,9 +227,13 @@
       </div>
 
       <!-- Execute Bar -->
-      <div class="flex items-center justify-end gap-2 pt-1">
+      <div class="flex flex-wrap items-center justify-end gap-2 pt-1">
         <button onclick="abortBatchClassification()" id="abortClassifyBtn" class="hidden inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-bold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl hover:bg-rose-100 transition-colors">
           <span>중단 (여기까지 저장)</span>
+        </button>
+        <button onclick="resumeBatchClassification()" id="resumeClassifyBtn" class="hidden inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-bold text-brand-700 bg-brand-50 border border-brand-200 rounded-xl hover:bg-brand-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors" title="이미 완료된 응답자는 그대로 두고 남은 응답자만 분류합니다">
+          <i data-lucide="play" class="w-4 h-4 fill-current"></i>
+          <span id="resumeClassifyBtnLabel">남은 0명 이어하기</span>
         </button>
         <button onclick="startBatchClassification()" id="startClassifyBtn" class="inline-flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-bold text-white bg-brand-600 rounded-xl hover:bg-brand-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed transition-colors shadow-sm" disabled>
           <i data-lucide="play" class="w-4 h-4 fill-current"></i>
@@ -2034,6 +2038,7 @@
       const extractBtn = document.getElementById('extractFromFirstGroupBtn');
       if (extractBtn) extractBtn.classList.toggle('hidden', count === 0);
       document.getElementById('startClassifyBtn').disabled = count === 0;
+      updateResumeClassifyButton();
 
       const container = document.getElementById('groupsContainer');
       container.innerHTML = state.groups.map((g, gIdx) => {
@@ -2759,9 +2764,52 @@
       return pageReviewIssue;
     }
 
+    // ---- Resume (중단 후 남은 응답자만 이어하기) ----
+    let isBatchClassifying = false;
+
+    function getResumeClassificationInfo() {
+      const results = Array.isArray(state.results) ? state.results : [];
+      const completedIds = new Set(
+        results.filter(r => r && r.respondentId).map(r => r.respondentId)
+      );
+      const groups = Array.isArray(state.groups) ? state.groups : [];
+      const matched = groups.filter(g => g && completedIds.has(g.respondentId));
+      return {
+        totalGroups: groups.length,
+        completedCount: matched.length,
+        remainingCount: Math.max(0, groups.length - matched.length),
+        hasOverlap: matched.length > 0,
+      };
+    }
+
+    function updateResumeClassifyButton() {
+      const btn = document.getElementById('resumeClassifyBtn');
+      if (!btn) return;
+      const label = document.getElementById('resumeClassifyBtnLabel');
+      const info = getResumeClassificationInfo();
+      const shouldShow = info.hasOverlap && info.remainingCount > 0 && !isBatchClassifying;
+      btn.classList.toggle('hidden', !shouldShow);
+      btn.disabled = isBatchClassifying || info.totalGroups === 0;
+      btn.title = `이미 완료된 ${info.completedCount}명은 그대로 두고 남은 ${info.remainingCount}명만 분류합니다`;
+      if (label) label.textContent = `남은 ${info.remainingCount}명 이어하기`;
+    }
+
+    function resumeBatchClassification() {
+      return startBatchClassification({ resume: true });
+    }
+
     // ---- Batch Classification ----
-    async function startBatchClassification() {
+    async function startBatchClassification(options) {
       if (!state.groups.length) return;
+      const resume = Boolean(options && options.resume);
+      if (resume) {
+        const info = getResumeClassificationInfo();
+        if (info.remainingCount === 0) {
+          showToast('모든 응답자가 이미 완료되어 있습니다.', 'info');
+          updateResumeClassifyButton();
+          return;
+        }
+      }
       const btn = document.getElementById('startClassifyBtn');
       const abortBtn = document.getElementById('abortClassifyBtn');
       const panel = document.getElementById('processingPanel');
@@ -2774,13 +2822,19 @@
       const useRealApi = Boolean((state.settings.apiKey && state.settings.apiKey.trim()) || isWorkerProxy);
 
       batchAborted = false;
+      isBatchClassifying = true;
       btn.disabled = true;
+      const resumeBtn = document.getElementById('resumeClassifyBtn');
+      if (resumeBtn) resumeBtn.disabled = true;
+      updateResumeClassifyButton();
       if (abortBtn) {
         abortBtn.disabled = false;
         abortBtn.classList.remove('hidden');
       }
       panel.classList.remove('hidden');
-      state.results = [];
+      if (!resume) {
+        state.results = [];
+      }
 
       const total = state.groups.length;
       let apiErrorCount = 0;
@@ -2802,9 +2856,34 @@
         });
         const hasSkipPhase = enabledSkipRules.length > 0 && sourcePageSet.size > 0;
 
+        const groupIds = new Set(state.groups.map(g => g.respondentId));
+        const existingResultsById = new Map();
+        if (resume) {
+          (state.results || []).forEach(r => {
+            if (r && r.respondentId) existingResultsById.set(r.respondentId, r);
+          });
+        }
+        const untouchedExistingResults = resume
+          ? (state.results || []).filter(r => r && r.respondentId && !groupIds.has(r.respondentId))
+          : [];
+
         const groupStates = state.groups.map((g) => {
           const pagesMap = {};
           g.pages.forEach(p => { pagesMap[p.pageNum] = p.file; });
+          if (resume && existingResultsById.has(g.respondentId)) {
+            return {
+              g,
+              pagesMap,
+              answers: {},
+              hasReviewIssue: false,
+              phase1Remaining: 0,
+              remaining: 0,
+              phase1Pages: [],
+              phase2Pages: [],
+              phase2Scheduled: true,
+              alreadyCompleted: true,
+            };
+          }
           const answers = {};
           let hasReviewIssue = false;
           const phase1Pages = [];
@@ -2843,10 +2922,26 @@
         });
 
         const resultsByGroup = new Array(total).fill(null);
+        let completedGroups = 0;
+        if (resume) {
+          state.groups.forEach((g, rIdx) => {
+            const existing = existingResultsById.get(g.respondentId);
+            if (existing) {
+              resultsByGroup[rIdx] = existing;
+              completedGroups++;
+            }
+          });
+        }
+        const preservedCount = completedGroups;
         let completedPages = 0;
         let skippedPageCount = 0;
-        let completedGroups = 0;
         let totalPagesToCall = tasks.length + groupStates.reduce((acc, gs) => acc + (hasSkipPhase ? gs.phase2Pages.length : 0), 0);
+
+        const mergeResultsForState = () => {
+          const merged = resultsByGroup.filter(Boolean);
+          if (untouchedExistingResults.length) merged.push(...untouchedExistingResults);
+          return merged;
+        };
 
         const finalizeGroup = (rIdx) => {
           const gs = groupStates[rIdx];
@@ -2865,7 +2960,7 @@
             memo: '',
           };
           completedGroups++;
-          state.results = resultsByGroup.filter(Boolean);
+          state.results = mergeResultsForState();
           saveMetaToLocal();
         };
 
@@ -2907,7 +3002,8 @@
             ? Math.round((completedPages / totalPagesToCall) * 100)
             : 100;
           const skipSuffix = skippedPageCount > 0 ? ` · 건너뜀 ${skippedPageCount}장` : '';
-          statusText.textContent = `[실제 API · 동시 ${concurrency}개] 페이지 ${completedPages}/${totalPagesToCall}${skipSuffix} · 응답자 ${completedGroups}/${total}명 완료`;
+          const resumeSuffix = resume ? ` · 이어하기(기존 ${preservedCount}명 유지)` : '';
+          statusText.textContent = `[실제 API · 동시 ${concurrency}개] 페이지 ${completedPages}/${totalPagesToCall}${skipSuffix} · 응답자 ${completedGroups}/${total}명 완료${resumeSuffix}`;
           bar.style.width = `${pct}%`;
           pctText.textContent = `${pct}%`;
         };
@@ -2966,11 +3062,18 @@
 
         await Promise.all(workers);
       } else {
-        for (let i = 0; i < total; i++) {
+        const completedIds = resume
+          ? new Set((state.results || []).map(r => r && r.respondentId).filter(Boolean))
+          : new Set();
+        const pendingGroups = resume
+          ? state.groups.filter(g => !completedIds.has(g.respondentId))
+          : state.groups;
+        const alreadyDoneCount = total - pendingGroups.length;
+        for (let i = 0; i < pendingGroups.length; i++) {
           if (batchAborted) break;
-          const g = state.groups[i];
-          const pct = Math.round(((i + 1) / total) * 100);
-          statusText.textContent = `(${i + 1}/${total}) [데모] 응답자 ${g.respondentId} (${g.pages.length}장) 시뮬레이션 중...`;
+          const g = pendingGroups[i];
+          const pct = Math.round(((alreadyDoneCount + i + 1) / total) * 100);
+          statusText.textContent = `(${alreadyDoneCount + i + 1}/${total}) [데모] 응답자 ${g.respondentId} (${g.pages.length}장) 시뮬레이션 중...`;
           bar.style.width = `${pct}%`;
           pctText.textContent = `${pct}%`;
 
@@ -3051,7 +3154,9 @@
         panel.classList.add('hidden');
         if (abortBtn) abortBtn.classList.add('hidden');
         bar.style.width = '0%';
+        isBatchClassifying = false;
         btn.disabled = false;
+        updateResumeClassifyButton();
         switchTab(3);
       }, 420);
     }
@@ -3132,6 +3237,7 @@
 
     // ---- TAB 3: Results & Dashboard ----
     function renderDashboard() {
+      if (typeof updateResumeClassifyButton === 'function') updateResumeClassifyButton();
       const hasResults = state.results.length > 0;
       document.getElementById('emptyResultsState').classList.toggle('hidden', hasResults);
       document.getElementById('dashboardContent').classList.toggle('hidden', !hasResults);
