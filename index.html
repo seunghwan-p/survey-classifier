@@ -244,11 +244,12 @@
 
       <!-- Dashboard Content -->
       <div id="dashboardContent" class="hidden space-y-5">
-        <div class="flex items-center justify-between">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2">
             <h2 class="text-base sm:text-lg font-bold text-slate-900 tracking-tight">분류 결과 및 검수</h2>
             <span id="resultCountBadge" class="px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-200 text-slate-700">0</span>
           </div>
+          <p id="modelSummaryLine" class="hidden text-[11px] font-medium text-slate-500" title="판독 모델별 문항 수와 Claude 2차 재판독 비율"></p>
         </div>
         <!-- KPI Cards -->
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -543,9 +544,12 @@
 
         <!-- Right: Questions + Memo -->
         <div class="lg:col-span-6 overflow-y-auto p-5 space-y-4 bg-white">
-          <div class="flex items-center justify-between">
-            <h4 class="text-xs font-bold tracking-tight text-slate-600" id="reviewPageQuestionsTitle">1페이지 판정 문항</h4>
-            <button type="button" id="reviewOnlyFlaggedBtn" onclick="toggleReviewOnlyFlagged()" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100">검수 필요만 보기</button>
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between">
+              <h4 class="text-xs font-bold tracking-tight text-slate-600" id="reviewPageQuestionsTitle">1페이지 판정 문항</h4>
+              <button type="button" id="reviewOnlyFlaggedBtn" onclick="toggleReviewOnlyFlagged()" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100">검수 필요만 보기</button>
+            </div>
+            <p id="reviewModelSummary" class="hidden text-[11px] font-medium text-slate-500" title="판독 모델별 문항 수와 Claude 2차 재판독 비율"></p>
           </div>
           <div id="reviewQuestionsContainer" class="space-y-2.5">
             <!-- Rendered by JS -->
@@ -2208,14 +2212,15 @@
       saveFilesToIndexedDB();
     }
 
-    function clearAllFiles() {
+    async function clearAllFiles() {
       state.files = [];
       state.groups = [];
       state.results = [];
       renderGroups();
       renderDashboard();
-      saveFilesToIndexedDB();
-      saveMetaToLocal();
+      await clearPersistedFiles();
+      await clearPersistedState();
+      await saveMetaToLocal();
       showToast('업로드 파일과 분류 결과가 초기화되었습니다.', 'info');
     }
 
@@ -2529,7 +2534,9 @@
       const data = await res.json().catch(() => null);
       if (!data || !data.ok) return null;
       const conf01 = Math.max(0, Math.min(1, (Number(data.confidence) || 0) / 100));
-      return { phone: String(data.phone || '판독불가'), confidence: conf01 };
+      const escalated = Boolean(data.escalated);
+      const model = data.model ? String(data.model) : (escalated ? 'claude-sonnet-5-6' : 'claude-haiku-5-5');
+      return { phone: String(data.phone || '판독불가'), confidence: conf01, model, escalated };
     }
 
     async function callClaudeReadText(file, title = '', hint = '') {
@@ -2555,7 +2562,9 @@
       const data = await res.json().catch(() => null);
       if (!data || !data.ok) return null;
       const conf01 = Math.max(0, Math.min(1, (Number(data.confidence) || 0) / 100));
-      return { text: String(data.text || '확인 필요'), confidence: conf01 };
+      const escalated = Boolean(data.escalated);
+      const model = data.model ? String(data.model) : (escalated ? 'claude-sonnet-5-6' : 'claude-haiku-5-5');
+      return { text: String(data.text || '확인 필요'), confidence: conf01, model, escalated };
     }
 
     async function callJevApiForPage(file, pageNum, pageQs, maxRetries = 2) {
@@ -2603,6 +2612,8 @@
           let phoneVal = `010-${digits.slice(0, 4).join('')}-${digits.slice(4, 8).join('')}`;
           let finalConf = isNaN(minConf) ? 0 : minConf;
           let phoneNeedsReview = false;
+          let phoneModel = 'jev';
+          let phoneEscalated = false;
           if (blankCount >= 6) {
             phoneVal = '미작성';
             if (finalConf < state.settings.choiceThreshold) phoneNeedsReview = true;
@@ -2617,6 +2628,8 @@
               if (fallback && fallback.phone) {
                 phoneVal = fallback.phone;
                 finalConf = fallback.confidence;
+                phoneModel = fallback.model || 'claude-haiku-5-5';
+                phoneEscalated = Boolean(fallback.escalated);
                 phoneNeedsReview = (
                   phoneVal.includes('?') ||
                   phoneVal === '판독불가' ||
@@ -2630,7 +2643,7 @@
           }
 
           if (phoneNeedsReview) pageReviewIssue = true;
-          answers[q.id] = { value: phoneVal, confidence: finalConf, page: pNum };
+          answers[q.id] = { value: phoneVal, confidence: finalConf, page: pNum, model: phoneModel, escalated: phoneEscalated };
           continue;
         }
         if (q.type === 'age' || q.type === 'number') {
@@ -2663,7 +2676,7 @@
           if (numVal === '판독불가' || minConf < state.settings.choiceThreshold) {
             pageReviewIssue = true;
           }
-          answers[q.id] = { value: numVal, confidence: minConf, page: pNum };
+          answers[q.id] = { value: numVal, confidence: minConf, page: pNum, model: 'jev', escalated: false };
           continue;
         }
         if (q.type === 'choice' && q.multiSelect && q.options.length > 0 && q.options.length <= 50) {
@@ -2693,7 +2706,7 @@
           if (finalConf < state.settings.choiceThreshold) {
             pageReviewIssue = true;
           }
-          answers[q.id] = { value: multiVal, confidence: isNaN(finalConf) ? 0 : finalConf, page: pNum };
+          answers[q.id] = { value: multiVal, confidence: isNaN(finalConf) ? 0 : finalConf, page: pNum, model: 'jev', escalated: false };
           continue;
         }
         const raw = apiResult[q.id];
@@ -2706,6 +2719,8 @@
           val = String(raw);
           conf = 1;
         }
+        let qModel = 'jev';
+        let qEscalated = false;
         if (q.type === 'noul' && (raw?.noul !== undefined || raw?.probability !== undefined || typeof raw?.score === 'number')) {
           const prob = Number(raw.noul ?? raw.probability ?? raw.score ?? conf);
           conf = prob;
@@ -2716,6 +2731,8 @@
               if (fallback && fallback.text) {
                 val = fallback.text;
                 conf = fallback.confidence;
+                qModel = fallback.model || 'claude-haiku-5-5';
+                qEscalated = Boolean(fallback.escalated);
               }
             } catch (e) {
               // 폴백 실패 시 기존 '확인 필요' 유지
@@ -2735,7 +2752,7 @@
             pageReviewIssue = true;
           }
         }
-        answers[q.id] = { value: String(val), confidence: isNaN(conf) ? 0 : conf, page: pNum };
+        answers[q.id] = { value: String(val), confidence: isNaN(conf) ? 0 : conf, page: pNum, model: qModel, escalated: qEscalated };
       }
       return pageReviewIssue;
     }
@@ -3037,6 +3054,80 @@
       }, 420);
     }
 
+    // ---- Model Badge & Escalation Summary ----
+    function classifyModelKind(model) {
+      const m = String(model || '').trim().toLowerCase();
+      if (!m) return '';
+      if (m.includes('sonnet')) return 'sonnet';
+      if (m.includes('haiku')) return 'haiku';
+      if (m.includes('opus')) return 'opus';
+      if (m.startsWith('jev') || m.includes('typesafe')) return 'jev';
+      return 'other';
+    }
+
+    function getModelBadgeInfo(model, escalated) {
+      const kind = classifyModelKind(model);
+      if (!kind) return null;
+      if (kind === 'jev') return { kind, label: 'Jev', cls: 'bg-sky-50 text-sky-700 border-sky-200', escalated: false };
+      if (kind === 'haiku') return { kind, label: 'Haiku 5.5', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200', escalated: Boolean(escalated) };
+      if (kind === 'sonnet') return { kind, label: 'Sonnet 5.6', cls: 'bg-violet-50 text-violet-700 border-violet-200', escalated: Boolean(escalated) };
+      if (kind === 'opus') return { kind, label: 'Opus', cls: 'bg-indigo-50 text-indigo-700 border-indigo-200', escalated: Boolean(escalated) };
+      return { kind, label: String(model), cls: 'bg-slate-100 text-slate-600 border-slate-200', escalated: Boolean(escalated) };
+    }
+
+    function renderModelBadge(ans) {
+      if (!ans || !ans.model) return '';
+      const info = getModelBadgeInfo(ans.model, ans.escalated);
+      if (!info) return '';
+      const arrow = info.escalated ? '<span class="ml-0.5 font-bold" aria-label="2차 재판독">↑</span>' : '';
+      const title = info.escalated ? '판독 모델 · 2차 재판독(escalated)' : '판독 모델';
+      return `<span class="inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-semibold leading-none whitespace-nowrap ${info.cls}" title="${title}">${escapeHtml(info.label)}${arrow}</span>`;
+    }
+
+    function computeModelSummary(results) {
+      const counts = { jev: 0, haiku: 0, sonnet: 0, opus: 0, other: 0 };
+      let total = 0;
+      let claudeTotal = 0;
+      let escalated = 0;
+      (results || []).forEach(r => {
+        const answers = (r && r.answers) || {};
+        Object.values(answers).forEach(ans => {
+          if (!ans || !ans.model) return;
+          const kind = classifyModelKind(ans.model);
+          if (!kind) return;
+          total++;
+          counts[kind] = (counts[kind] || 0) + 1;
+          if (kind !== 'jev') claudeTotal++;
+          if (ans.escalated) escalated++;
+        });
+      });
+      const ratio = claudeTotal > 0 ? Math.round((escalated / claudeTotal) * 100) : 0;
+      return { counts, total, claudeTotal, escalated, ratio };
+    }
+
+    function buildModelSummaryText(results) {
+      const summary = computeModelSummary(results);
+      if (summary.total === 0) return '';
+      const parts = [];
+      if (summary.counts.jev) parts.push(`Jev ${summary.counts.jev}`);
+      if (summary.counts.haiku) parts.push(`Haiku ${summary.counts.haiku}`);
+      if (summary.counts.sonnet) parts.push(`Sonnet 5.6 ${summary.counts.sonnet}`);
+      if (summary.counts.opus) parts.push(`Opus ${summary.counts.opus}`);
+      if (summary.counts.other) parts.push(`기타 ${summary.counts.other}`);
+      const base = parts.join(' · ');
+      return summary.claudeTotal > 0 ? `${base} (2차 재판독 ${summary.ratio}%)` : base;
+    }
+
+    function renderModelSummaryUI() {
+      const summaryText = buildModelSummaryText(state.results);
+      ['modelSummaryLine', 'reviewModelSummary'].forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.textContent = summaryText;
+        el.classList.toggle('hidden', !summaryText);
+      });
+    }
+
     // ---- TAB 3: Results & Dashboard ----
     function renderDashboard() {
       const hasResults = state.results.length > 0;
@@ -3046,6 +3137,7 @@
       const resBadge = document.getElementById('resultCountBadge');
       resBadge.textContent = state.results.length;
       resBadge.classList.toggle('hidden', !hasResults);
+      renderModelSummaryUI();
       if (!hasResults) return;
 
       const total = state.results.length;
@@ -3113,14 +3205,24 @@
             const cls = ans.value === '확인 필요'
               ? 'bg-amber-50 text-amber-800 border-amber-200 font-semibold'
               : (ans.value === '확인 완료' ? 'bg-emerald-50 text-emerald-700 border-emerald-200 font-semibold' : 'bg-slate-100 text-slate-600 border-slate-200');
-            return `<td class="px-4 py-3 whitespace-nowrap"><span class="inline-flex px-2 py-0.5 rounded text-xs border ${cls}">${escapeHtml(ans.value)} (${Math.round(ans.confidence * 100)}%)</span></td>`;
+            const modelBadge = renderModelBadge(ans);
+            return `<td class="px-4 py-3 whitespace-nowrap">
+              <div class="flex flex-col items-start gap-1">
+                <span class="inline-flex px-2 py-0.5 rounded text-xs border ${cls}">${escapeHtml(ans.value)} (${Math.round(ans.confidence * 100)}%)</span>
+                ${modelBadge}
+              </div>
+            </td>`;
           }
           const isLow = ans.confidence < state.settings.choiceThreshold;
+          const modelBadge = renderModelBadge(ans);
           return `
             <td class="px-4 py-3 whitespace-nowrap">
               <div class="flex flex-col">
                 <span class="text-xs font-semibold ${isLow ? 'text-amber-700' : 'text-slate-800'}">${escapeHtml(ans.value)}${q.type === 'age' && /^\d+$/.test(ans.value) ? '세' : ''}</span>
-                <span class="text-[11px] font-mono ${isLow ? 'text-amber-600 font-bold' : 'text-slate-400'}">${Math.round(ans.confidence * 100)}%</span>
+                <span class="inline-flex items-center gap-1">
+                  <span class="text-[11px] font-mono ${isLow ? 'text-amber-600 font-bold' : 'text-slate-400'}">${Math.round(ans.confidence * 100)}%</span>
+                  ${modelBadge}
+                </span>
               </div>
             </td>
           `;
@@ -3150,6 +3252,7 @@
       state.results = [];
       state.filter = 'all';
       renderDashboard();
+      saveMetaToLocal();
       showToast('결과가 초기화되었습니다.');
     }
 
@@ -3295,6 +3398,7 @@
     function renderReviewPageContent() {
       const r = state.results[state.reviewIndex];
       if (!r) return;
+      renderModelSummaryUI();
 
       const tabsEl = document.getElementById('reviewPageTabs');
       const pagesHtml = [];
@@ -3356,11 +3460,15 @@
 
       qContainer.innerHTML = pageQs.map(q => {
         const ans = r.answers[q.id] || { value: '', confidence: 0 };
+        const modelBadge = renderModelBadge(ans);
         return `
           <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
-            <div class="flex items-center justify-between mb-2">
+            <div class="flex items-center justify-between gap-2 mb-2">
               <label class="text-xs font-bold text-slate-800">${escapeHtml(q.title)} <span class="text-slate-400 font-mono">(${q.id})</span></label>
-              <span class="text-[11px] font-mono ${ans.confidence < state.settings.choiceThreshold && q.type !== 'noul' ? 'text-amber-700 font-bold' : 'text-slate-500'}">${q.type === 'noul' ? '감지 확률' : '신뢰도'} ${Math.round(ans.confidence * 100)}%</span>
+              <div class="flex items-center gap-1.5 shrink-0">
+                ${modelBadge}
+                <span class="text-[11px] font-mono ${ans.confidence < state.settings.choiceThreshold && q.type !== 'noul' ? 'text-amber-700 font-bold' : 'text-slate-500'}">${q.type === 'noul' ? '감지 확률' : '신뢰도'} ${Math.round(ans.confidence * 100)}%</span>
+              </div>
             </div>
             <div id="reviewQDD_${q.id}"></div>
           </div>
@@ -3628,36 +3736,183 @@
       return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
 
-    // ---- Local Auto-Save (localStorage for meta/results + IndexedDB for files) ----
+    // ---- Local Auto-Save (IndexedDB for state/results + files, localStorage only as legacy fallback) ----
     const LOCAL_META_KEY = 'jev_survey_state_v1';
+    const APP_STATE_DB = 'survey-classifier-db';
+    const APP_STATE_DB_VERSION = 1;
+    const APP_STATE_STORE = 'appState';
+    const APP_STATE_KEY = 'latest';
     const IDB_NAME = 'jev_survey_files_db';
     const IDB_STORE = 'files_store';
+    const SAVE_FAIL_TOAST_COOLDOWN_MS = 30000;
+    const SAVE_FAIL_TOAST_MESSAGE = '브라우저 저장 공간이 부족해 자동 저장에 실패했습니다. 지금 엑셀/CSV로 백업해 주세요.';
     let isRestoringLocal = false;
+    let lastSaveFailToastAt = 0;
+    let appStateSaveChain = Promise.resolve();
+
+    function openAppStateDB() {
+      return new Promise((resolve, reject) => {
+        if (typeof window === 'undefined' || !window.indexedDB) return reject(new Error('IndexedDB not supported'));
+        let req;
+        try {
+          req = indexedDB.open(APP_STATE_DB, APP_STATE_DB_VERSION);
+        } catch (e) {
+          return reject(e);
+        }
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (db && db.objectStoreNames && !db.objectStoreNames.contains(APP_STATE_STORE)) {
+            db.createObjectStore(APP_STATE_STORE);
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error || new Error('IndexedDB open failed'));
+        req.onblocked = () => reject(new Error('IndexedDB open blocked'));
+      });
+    }
+
+    async function idbGet(key) {
+      const db = await openAppStateDB();
+      try {
+        return await new Promise((resolve, reject) => {
+          const tx = db.transaction(APP_STATE_STORE, 'readonly');
+          const req = tx.objectStore(APP_STATE_STORE).get(key);
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error || new Error('IndexedDB get failed'));
+          tx.onerror = () => reject(tx.error || new Error('IndexedDB transaction error'));
+          tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+        });
+      } finally {
+        try { db.close(); } catch (e) {}
+      }
+    }
+
+    async function idbSet(key, value) {
+      const db = await openAppStateDB();
+      try {
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(APP_STATE_STORE, 'readwrite');
+          tx.objectStore(APP_STATE_STORE).put(value, key);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error || new Error('IndexedDB write failed'));
+          tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+        });
+      } finally {
+        try { db.close(); } catch (e) {}
+      }
+    }
+
+    async function idbDelete(key) {
+      const db = await openAppStateDB();
+      try {
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(APP_STATE_STORE, 'readwrite');
+          tx.objectStore(APP_STATE_STORE).delete(key);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error || new Error('IndexedDB delete failed'));
+          tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+        });
+      } finally {
+        try { db.close(); } catch (e) {}
+      }
+    }
+
+    function notifySaveFailure() {
+      const now = Date.now();
+      if (now - lastSaveFailToastAt < SAVE_FAIL_TOAST_COOLDOWN_MS) return;
+      lastSaveFailToastAt = now;
+      showToast(SAVE_FAIL_TOAST_MESSAGE, 'warning');
+    }
+
+    function buildStateSnapshot() {
+      const compactResults = (state.results || []).map(r => ({
+        respondentId: r.respondentId,
+        pageCount: r.pageCount,
+        expectedPages: r.expectedPages,
+        missingPages: r.missingPages,
+        answers: r.answers,
+        status: r.status,
+        memo: r.memo || '',
+      }));
+      return {
+        totalPages: state.totalPages,
+        groupingMode: state.groupingMode,
+        questions: state.questions,
+        skipRules: state.skipRules || [],
+        settings: state.settings,
+        results: compactResults,
+        savedAt: Date.now(),
+      };
+    }
+
+    async function persistStateSnapshot(snapshot) {
+      try {
+        await idbSet(APP_STATE_KEY, snapshot);
+        // IndexedDB 저장에 성공하면 localStorage에 남아 있을 구버전 데이터를 정리한다.
+        try { localStorage.removeItem(LOCAL_META_KEY); } catch (e) {}
+        return true;
+      } catch (idbErr) {
+        console.warn('IndexedDB state save failed, falling back to localStorage:', idbErr);
+        try {
+          localStorage.setItem(LOCAL_META_KEY, JSON.stringify(snapshot));
+          return true;
+        } catch (lsErr) {
+          console.warn('localStorage state save failed:', lsErr);
+          notifySaveFailure();
+          return false;
+        }
+      }
+    }
 
     function saveMetaToLocal() {
-      if (isRestoringLocal) return;
+      if (isRestoringLocal) return Promise.resolve(false);
+      let snapshot;
       try {
-        const compactResults = (state.results || []).map(r => ({
-          respondentId: r.respondentId,
-          pageCount: r.pageCount,
-          expectedPages: r.expectedPages,
-          missingPages: r.missingPages,
-          answers: r.answers,
-          status: r.status,
-          memo: r.memo || '',
-        }));
-        const snapshot = {
-          totalPages: state.totalPages,
-          groupingMode: state.groupingMode,
-          questions: state.questions,
-          skipRules: state.skipRules || [],
-          settings: state.settings,
-          results: compactResults,
-          savedAt: Date.now(),
-        };
-        localStorage.setItem(LOCAL_META_KEY, JSON.stringify(snapshot));
+        snapshot = buildStateSnapshot();
       } catch (e) {
-        console.warn('localStorage save skipped:', e);
+        console.warn('state snapshot build failed:', e);
+        notifySaveFailure();
+        return Promise.resolve(false);
+      }
+      appStateSaveChain = appStateSaveChain.then(() => persistStateSnapshot(snapshot));
+      return appStateSaveChain;
+    }
+
+    function applyStateSnapshot(snap) {
+      if (!snap || typeof snap !== 'object') return 0;
+      if (typeof snap.totalPages === 'number') state.totalPages = snap.totalPages;
+      if (snap.groupingMode === 'filename' || snap.groupingMode === 'fixed') state.groupingMode = snap.groupingMode;
+      if (Array.isArray(snap.questions) && snap.questions.length) state.questions = snap.questions;
+      if (Array.isArray(snap.skipRules)) state.skipRules = normalizeSkipRules(snap.skipRules);
+      if (snap.settings && typeof snap.settings === 'object') {
+        state.settings = { ...state.settings, ...snap.settings };
+      }
+      if (Array.isArray(snap.results)) {
+        state.results = snap.results;
+        return snap.results.length;
+      }
+      return 0;
+    }
+
+    async function clearPersistedState() {
+      // IndexedDB(appState)와 구버전 localStorage 키를 모두 비운다.
+      try { await idbDelete(APP_STATE_KEY); } catch (e) { console.warn('IndexedDB state delete skipped:', e); }
+      try { localStorage.removeItem(LOCAL_META_KEY); } catch (e) { console.warn('localStorage state delete skipped:', e); }
+    }
+
+    async function clearPersistedFiles() {
+      try {
+        const db = await openFilesDB();
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          tx.objectStore(IDB_STORE).delete('uploaded_files');
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error || new Error('IndexedDB files delete failed'));
+          tx.onabort = () => reject(tx.error || new Error('IndexedDB files transaction aborted'));
+        });
+        db.close();
+      } catch (e) {
+        console.warn('IndexedDB files delete skipped:', e);
       }
     }
 
@@ -3694,24 +3949,43 @@
       isRestoringLocal = true;
       let restoredResults = 0;
       let restoredFiles = 0;
+      let snap = null;
+
+      // 1) IndexedDB(appState)에서 최신 스냅샷 복원
       try {
-        const raw = localStorage.getItem(LOCAL_META_KEY);
-        if (raw) {
-          const snap = JSON.parse(raw);
-          if (typeof snap.totalPages === 'number') state.totalPages = snap.totalPages;
-          if (snap.groupingMode === 'filename' || snap.groupingMode === 'fixed') state.groupingMode = snap.groupingMode;
-          if (Array.isArray(snap.questions) && snap.questions.length) state.questions = snap.questions;
-          if (Array.isArray(snap.skipRules)) state.skipRules = normalizeSkipRules(snap.skipRules);
-          if (snap.settings && typeof snap.settings === 'object') {
-            state.settings = { ...state.settings, ...snap.settings };
-          }
-          if (Array.isArray(snap.results)) {
-            state.results = snap.results;
-            restoredResults = snap.results.length;
-          }
-        }
+        const stored = await idbGet(APP_STATE_KEY);
+        if (stored && typeof stored === 'object') snap = stored;
       } catch (e) {
-        console.warn('localStorage restore failed:', e);
+        console.warn('IndexedDB state restore skipped:', e);
+      }
+
+      // 2) IndexedDB에 데이터가 없으면 구버전 localStorage에서 복원 후 IndexedDB로 마이그레이션
+      if (!snap) {
+        try {
+          const raw = localStorage.getItem(LOCAL_META_KEY);
+          if (raw) {
+            const legacySnap = JSON.parse(raw);
+            if (legacySnap && typeof legacySnap === 'object') {
+              snap = legacySnap;
+              try {
+                await idbSet(APP_STATE_KEY, legacySnap);
+                try { localStorage.removeItem(LOCAL_META_KEY); } catch (e) {}
+              } catch (migErr) {
+                console.warn('localStorage → IndexedDB migration skipped:', migErr);
+              }
+            }
+          }
+        } catch (e) {
+          console.warn('localStorage restore failed:', e);
+        }
+      }
+
+      if (snap) {
+        try {
+          restoredResults = applyStateSnapshot(snap);
+        } catch (e) {
+          console.warn('state snapshot apply failed:', e);
+        }
       }
 
       try {
@@ -3854,15 +4128,19 @@
     }
 
     // ---- Init ----
-    window.addEventListener('DOMContentLoaded', () => {
-      renderTotalPagesDropdown();
-      renderGroupingModeDropdown();
-      renderQuestions();
-      updateGroupingModeUI();
-      switchTab(2);
-      lucide.createIcons();
-      restoreFromLocal();
+    window.addEventListener('DOMContentLoaded', async () => {
+      // IndexedDB(appState) 복원이 끝난 뒤에 UI를 동기화한다.
+      try {
+        await restoreFromLocal();
+      } catch (e) {
+        console.warn('Initial restore failed:', e);
+        renderTotalPagesDropdown();
+        renderGroupingModeDropdown();
+        renderQuestions();
+        updateGroupingModeUI();
+      }
       renderDashboard();
+      if (window.lucide) lucide.createIcons();
     });
   </script>
 </body>
