@@ -116,6 +116,10 @@ export default {
           });
         }
         const hintLine = reqData.hint ? `\n추가 힌트: ${String(reqData.hint).slice(0, 200)}` : "";
+        // 선택적 강제 모델(재판독 버튼용). 화이트리스트 외 값은 무시하고 기존 1차 Haiku 5.5 → 2차 Sonnet 5.6 흐름을 유지한다.
+        const FORCE_MODEL_WHITELIST = ["claude-sonnet-5-6"];
+        const forceModel = reqData && FORCE_MODEL_WHITELIST.includes(reqData.forceModel) ? reqData.forceModel : null;
+        const firstModel = forceModel || "claude-haiku-5-5";
         const phonePrompt = `설문지 휴대전화 번호 칸 이미지입니다. 손글씨로 적힌 010 휴대전화 번호를 정확히 읽어 JSON 객체 하나만 출력하세요.${hintLine}
 
 출력 형식(JSON 외 설명·마크다운 금지):
@@ -138,17 +142,22 @@ export default {
 
         try {
           const haikuRes = await callClaudeJson({
-            model: "claude-haiku-5-5",
-            maxTokens: 256,
+            model: firstModel,
+            maxTokens: forceModel ? 512 : 256,
             img,
             prompt: phonePrompt,
           });
           result = normalizePhoneResult(haikuRes.parsed);
           usedModel = haikuRes.model;
           const isValidPhone = /^010-\d{4}-\d{4}$/.test(result.phone);
-          needEscalate = result.phone === "미작성"
-            ? result.confidence < 85
-            : (!isValidPhone || result.confidence < 90);
+          if (forceModel) {
+            escalated = true;
+            needEscalate = false;
+          } else {
+            needEscalate = result.phone === "미작성"
+              ? result.confidence < 85
+              : (!isValidPhone || result.confidence < 90);
+          }
         } catch (haikuErr) {
           // Haiku 응답 JSON 파싱 실패 등에서는 Sonnet으로 폴백 시도, API 4xx/5xx는 그대로 반환 가능하되 500 계열은 폴백
           if (haikuErr.status && haikuErr.status < 500) {
@@ -219,6 +228,10 @@ export default {
         }
         const titleLine = reqData.title ? `\n문항: ${String(reqData.title).slice(0, 200)}` : "";
         const hintLine = reqData.hint ? `\n추가 힌트: ${String(reqData.hint).slice(0, 200)}` : "";
+        // 선택적 강제 모델(재판독 버튼용). 화이트리스트 외 값은 무시하고 기존 1차 Haiku 5.5 → 2차 Sonnet 5.6 흐름을 유지한다.
+        const FORCE_MODEL_WHITELIST = ["claude-sonnet-5-6"];
+        const forceModel = reqData && FORCE_MODEL_WHITELIST.includes(reqData.forceModel) ? reqData.forceModel : null;
+        const firstModel = forceModel || "claude-haiku-5-5";
         const textPrompt = `설문지 페이지 이미지입니다. 주관식 서술 칸에 응답자가 적은 손글씨 내용을 정확히 읽어 JSON 객체 하나만 출력하세요.${titleLine}${hintLine}
 
 출력 형식(JSON 외 설명·마크다운 금지):
@@ -242,17 +255,22 @@ export default {
 
         try {
           const haikuRes = await callClaudeJson({
-            model: "claude-haiku-5-5",
+            model: firstModel,
             maxTokens: 1024,
             img,
             prompt: textPrompt,
           });
           result = normalizeTextResult(haikuRes.parsed);
           usedModel = haikuRes.model;
-          needEscalate = result.text === "판독불가"
-            || result.text === "확인 필요"
-            || result.text.includes("?")
-            || result.confidence < 85;
+          if (forceModel) {
+            escalated = true;
+            needEscalate = false;
+          } else {
+            needEscalate = result.text === "판독불가"
+              || result.text === "확인 필요"
+              || result.text.includes("?")
+              || result.confidence < 85;
+          }
         } catch (haikuErr) {
           if (haikuErr.status && haikuErr.status < 500) {
             return new Response(JSON.stringify({ error: haikuErr.message, detail: haikuErr.detail }), {
