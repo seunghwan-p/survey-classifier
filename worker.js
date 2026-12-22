@@ -97,7 +97,7 @@ export default {
       return { parsed: JSON.parse(rawText), model: data.model || model };
     };
 
-    // 휴대전화 번호 2단계 판독 엔드포인트 (1차 Haiku 5.5 -> 불확실 시 2차 Opus 5.5)
+    // 휴대전화 번호 2단계 판독 엔드포인트 (1차 Haiku 5.5 -> 불확실 시 2차 Sonnet 5.6)
     if (url.pathname === "/read-phone") {
       if (!env.ANTHROPIC_API_KEY) {
         return new Response(JSON.stringify({ error: "Worker에 ANTHROPIC_API_KEY 시크릿이 설정되어 있지 않습니다." }), {
@@ -150,7 +150,7 @@ export default {
             ? result.confidence < 85
             : (!isValidPhone || result.confidence < 90);
         } catch (haikuErr) {
-          // Haiku 응답 JSON 파싱 실패 등에서는 Opus로 폴백 시도, API 4xx/5xx는 그대로 반환 가능하되 500 계열은 폴백
+          // Haiku 응답 JSON 파싱 실패 등에서는 Sonnet으로 폴백 시도, API 4xx/5xx는 그대로 반환 가능하되 500 계열은 폴백
           if (haikuErr.status && haikuErr.status < 500) {
             return new Response(JSON.stringify({ error: haikuErr.message, detail: haikuErr.detail }), {
               status: haikuErr.status,
@@ -162,19 +162,19 @@ export default {
 
         if (needEscalate) {
           try {
-            const opusRes = await callClaudeJson({
-              model: "claude-opus-5-5",
+            const sonnetRes = await callClaudeJson({
+              model: "claude-sonnet-5-6",
               maxTokens: 512,
               img,
               prompt: phonePrompt,
             });
-            result = normalizePhoneResult(opusRes.parsed);
-            usedModel = opusRes.model;
+            result = normalizePhoneResult(sonnetRes.parsed);
+            usedModel = sonnetRes.model;
             escalated = true;
-          } catch (opusErr) {
+          } catch (sonnetErr) {
             if (!result) {
-              return new Response(JSON.stringify({ error: opusErr.message, detail: opusErr.detail }), {
-                status: opusErr.status || 500,
+              return new Response(JSON.stringify({ error: sonnetErr.message, detail: sonnetErr.detail }), {
+                status: sonnetErr.status || 500,
                 headers: { ...corsHeaders, "Content-Type": "application/json" },
               });
             }
@@ -199,7 +199,7 @@ export default {
       }
     }
 
-    // 주관식 손글씨 2단계 판독 엔드포인트 (1차 Haiku 5.5 -> 불확실 시 2차 Opus 5.5)
+    // 주관식 손글씨 2단계 판독 엔드포인트 (1차 Haiku 5.5 -> 불확실 시 2차 Sonnet 5.6)
     if (url.pathname === "/read-text") {
       if (!env.ANTHROPIC_API_KEY) {
         return new Response(JSON.stringify({ error: "Worker에 ANTHROPIC_API_KEY 시크릿이 설정되어 있지 않습니다." }), {
@@ -265,19 +265,19 @@ export default {
 
         if (needEscalate) {
           try {
-            const opusRes = await callClaudeJson({
-              model: "claude-opus-5-5",
+            const sonnetRes = await callClaudeJson({
+              model: "claude-sonnet-5-6",
               maxTokens: 1024,
               img,
               prompt: textPrompt,
             });
-            result = normalizeTextResult(opusRes.parsed);
-            usedModel = opusRes.model;
+            result = normalizeTextResult(sonnetRes.parsed);
+            usedModel = sonnetRes.model;
             escalated = true;
-          } catch (opusErr) {
+          } catch (sonnetErr) {
             if (!result) {
-              return new Response(JSON.stringify({ error: opusErr.message, detail: opusErr.detail }), {
-                status: opusErr.status || 500,
+              return new Response(JSON.stringify({ error: sonnetErr.message, detail: sonnetErr.detail }), {
+                status: sonnetErr.status || 500,
                 headers: { ...corsHeaders, "Content-Type": "application/json" },
               });
             }
