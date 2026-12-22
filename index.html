@@ -1372,77 +1372,41 @@
 
       await Promise.all(Array.from({ length: concurrency }, () => extractWorker()));
 
-      // Build canonical IDs from printed question numbers across all pages
-      const extractTitleNumKey = (title) => {
-        const s = String(title || '').trim();
-        const m = s.match(/^(?:[Qq]|문항)?\s*(\d+)(?:\s*[-.]\s*(\d+)(?=\s*[.)\-:\]]|\s|$))?(?=\s*[.)\-:\]]|\s|$)/);
-        if (!m) return null;
-        return m[2] ? { main: m[1], sub: m[2] } : { main: m[1], sub: null };
-      };
-      const rawEntries = [];
-      pageResults.forEach((pr) => {
-        (pr.questions || []).forEach((q, i) => {
-          const title = String(q.title || `문항 ${rawEntries.length + 1}`).trim();
-          const type = ['choice', 'age', 'number', 'phone', 'noul'].includes(q.type) ? q.type : 'choice';
-          const origId = String(q.id || `q_p${pr.page}_${i + 1}`).trim();
-          const numInfo = extractTitleNumKey(title);
-          const baseKey = numInfo
-            ? (numInfo.sub ? `q${numInfo.main}_${numInfo.sub}` : `q${numInfo.main}`)
-            : `p${pr.page}_${type}`;
-          rawEntries.push({ pr, q, i, title, type, origId, numInfo, baseKey });
-        });
-      });
-
-      const baseCounts = new Map();
-      rawEntries.forEach(e => {
-        baseCounts.set(e.baseKey, (baseCounts.get(e.baseKey) || 0) + 1);
-      });
-      const baseSeq = new Map();
+      // Build deterministic IDs as p{page}_{seq} (1-based per page)
       const pageIdMaps = new Map();
-      const byMainNumMap = new Map();
       const seenIds = new Set();
       const mergedQuestions = [];
 
-      rawEntries.forEach((e) => {
-        const totalForBase = baseCounts.get(e.baseKey) || 1;
-        const seq = (baseSeq.get(e.baseKey) || 0) + 1;
-        baseSeq.set(e.baseKey, seq);
-        let qid = totalForBase > 1 ? `${e.baseKey}_${seq}` : e.baseKey;
-        let guard = 1;
-        while (seenIds.has(qid)) {
-          guard++;
-          qid = `${e.baseKey}_${seq}_${guard}`;
-        }
-        seenIds.add(qid);
-
-        if (!pageIdMaps.has(e.pr.page)) pageIdMaps.set(e.pr.page, new Map());
-        pageIdMaps.get(e.pr.page).set(e.origId, qid);
-
-        if (e.numInfo) {
-          const k = e.numInfo.main;
-          if (!byMainNumMap.has(k)) byMainNumMap.set(k, []);
-          byMainNumMap.get(k).push(qid);
-        }
-
-        mergedQuestions.push({
-          id: qid,
-          title: e.title,
-          page: e.pr.page,
-          type: e.type,
-          options: Array.isArray(e.q.options) ? e.q.options.map(String) : [],
-          multiSelect: Boolean(e.q.multiSelect),
-          ...(e.q.prompt ? { prompt: String(e.q.prompt) } : {}),
-          ...(e.q.hint ? { hint: String(e.q.hint) } : {}),
+      pageResults.forEach((pr) => {
+        if (!pageIdMaps.has(pr.page)) pageIdMaps.set(pr.page, new Map());
+        const pageIdMap = pageIdMaps.get(pr.page);
+        (pr.questions || []).forEach((q, i) => {
+          const title = String(q.title || `문항 ${mergedQuestions.length + 1}`).trim();
+          const type = ['choice', 'age', 'number', 'phone', 'noul'].includes(q.type) ? q.type : 'choice';
+          const origId = String(q.id || `p${pr.page}_${i + 1}`).trim();
+          const qid = `p${pr.page}_${i + 1}`;
+          seenIds.add(qid);
+          pageIdMap.set(origId, qid);
+          mergedQuestions.push({
+            id: qid,
+            title,
+            page: pr.page,
+            type,
+            options: Array.isArray(q.options) ? q.options.map(String) : [],
+            multiSelect: Boolean(q.multiSelect),
+            ...(q.prompt ? { prompt: String(q.prompt) } : {}),
+            ...(q.hint ? { hint: String(q.hint) } : {}),
+          });
         });
       });
 
-      const resolveQuestionRefList = (ref, pageIdMap) => {
+      const resolveQuestionRefList = (ref, pageIdMap, pageNum) => {
         const cleaned = String(ref || '').trim();
         if (!cleaned) return [];
         if (pageIdMap && pageIdMap.has(cleaned)) return [pageIdMap.get(cleaned)];
         if (seenIds.has(cleaned)) return [cleaned];
-        const m = cleaned.match(/^[Qq]?(\d+)$/);
-        if (m && byMainNumMap.has(m[1])) return byMainNumMap.get(m[1]);
+        const bareNum = cleaned.match(/^\d+$/);
+        if (bareNum && seenIds.has(`p${pageNum}_${cleaned}`)) return [`p${pageNum}_${cleaned}`];
         return [cleaned];
       };
 
@@ -1452,7 +1416,7 @@
         const pageIdMap = pageIdMaps.get(pr.page);
         pr.skipRules.forEach((sr, sIdx) => {
           if (!sr || !sr.sourceQuestionId) return;
-          const srcList = resolveQuestionRefList(sr.sourceQuestionId, pageIdMap);
+          const srcList = resolveQuestionRefList(sr.sourceQuestionId, pageIdMap, pr.page);
           const mappedSrc = srcList[0] || String(sr.sourceQuestionId).trim();
           const ruleTargetType = sr.targetType === 'question' ? 'question' : 'page';
           const rawTargets = Array.isArray(sr.targets) ? sr.targets.map(t => String(t).trim()).filter(Boolean) : [];
@@ -1460,7 +1424,7 @@
           if (ruleTargetType === 'question') {
             const expanded = [];
             rawTargets.forEach(t => {
-              resolveQuestionRefList(t, pageIdMap).forEach(id => {
+              resolveQuestionRefList(t, pageIdMap, pr.page).forEach(id => {
                 if (!expanded.includes(id)) expanded.push(id);
               });
             });
