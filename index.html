@@ -1350,7 +1350,7 @@
     }
 
     async function runAiTemplateExtraction(pages, btn, switchToSetup = false) {
-      showToast(`Claude Sonnet 5.5가 설문지 ${pages.length}페이지를 병렬 분석 중입니다...`, 'info');
+      showToast(`Claude Sonnet 5.6이 설문지 ${pages.length}페이지를 병렬 분석 중입니다...`, 'info');
       const baseEndpoint = (state.settings.apiEndpoint || 'https://survey-classifier.hseung0131.workers.dev').replace(/\/+$/, '');
       const headers = { 'Content-Type': 'application/json' };
       if (state.settings.accessPin) headers['X-Access-Pin'] = state.settings.accessPin;

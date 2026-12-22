@@ -302,7 +302,7 @@ export default {
       }
     }
 
-    // Claude Sonnet 5.5 기반 설문 템플릿 자동 생성 엔드포인트
+    // Claude Sonnet 5.6 기반 설문 템플릿 자동 생성 엔드포인트
     if (url.pathname === "/extract-template") {
       if (!env.ANTHROPIC_API_KEY) {
         return new Response(JSON.stringify({ error: "Worker에 ANTHROPIC_API_KEY 시크릿이 설정되어 있지 않습니다." }), {
@@ -391,9 +391,8 @@ export default {
             "anthropic-version": "2026-10-21",
           },
           body: JSON.stringify({
-            model: "claude-sonnet-5-5",
+            model: "claude-sonnet-5-6",
             max_tokens: 4096,
-            output_config: { effort: "low" },
             messages: [{ role: "user", content: contentBlocks }],
           }),
         });
@@ -422,7 +421,7 @@ export default {
         const templateObj = JSON.parse(cleaned);
         return new Response(JSON.stringify({
           ok: true,
-          model: claudeData.model || "claude-sonnet-5-5",
+          model: claudeData.model || "claude-sonnet-5-6",
           usage: claudeData.usage || null,
           template: templateObj,
         }), {
