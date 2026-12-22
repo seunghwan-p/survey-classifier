@@ -931,8 +931,8 @@
         container: document.getElementById('totalPagesDropdown'),
         value: String(state.totalPages),
         searchable: true,
-        searchPlaceholder: '페이지 검색 (1~20)...',
-        options: Array.from({ length: 20 }, (_, i) => i + 1).map(n => ({
+        searchPlaceholder: '페이지 검색 (1~40)...',
+        options: Array.from({ length: 40 }, (_, i) => i + 1).map(n => ({
           value: String(n),
           label: `${n}페이지`,
           icon: 'file-text',
@@ -943,7 +943,7 @@
     }
 
     function setTotalPages(n) {
-      const clamped = Math.max(1, Math.min(20, n));
+      const clamped = Math.max(1, Math.min(40, n));
       state.totalPages = clamped;
       if (totalPagesDD) totalPagesDD.setValue(String(clamped));
       state.questions.forEach(q => {
@@ -1311,7 +1311,7 @@
       }
 
       try {
-        const targetFiles = realFiles.slice(0, 20);
+        const targetFiles = realFiles.slice(0, 40);
         const pages = [];
         for (const f of targetFiles) {
           const { format, base64Data } = await prepareImageForApi(f.dataUrl, 1280);
@@ -1469,7 +1469,7 @@
           if (!Array.isArray(data.questions) || data.questions.length === 0) {
             throw new Error('올바른 문항 목록(questions)이 없습니다.');
           }
-          state.totalPages = Math.max(1, Math.min(20, Number(data.totalPages) || 3));
+          state.totalPages = Math.max(1, Math.min(40, Number(data.totalPages) || 3));
           if (data.groupingMode === 'filename' || data.groupingMode === 'fixed') {
             state.groupingMode = data.groupingMode;
           }
@@ -2334,7 +2334,7 @@
         const hintText = (q.hint || '').trim();
         const hintSuffix = hintText ? ` (판별 기준: ${hintText})` : '';
         if (q.type === 'choice') {
-          if (q.multiSelect && q.options.length > 0 && q.options.length <= 20) {
+          if (q.multiSelect && q.options.length > 0 && q.options.length <= 50) {
             q.options.forEach((opt, optIdx) => {
               questionsObj[`${q.id}__m${optIdx}`] = {
                 type: 'noul',
@@ -2650,7 +2650,7 @@
           answers[q.id] = { value: numVal, confidence: minConf, page: pNum };
           continue;
         }
-        if (q.type === 'choice' && q.multiSelect && q.options.length > 0 && q.options.length <= 20) {
+        if (q.type === 'choice' && q.multiSelect && q.options.length > 0 && q.options.length <= 50) {
           const selected = [];
           let minSelectedConf = 1;
           let maxProb = 0;

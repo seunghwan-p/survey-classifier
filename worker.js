@@ -245,8 +245,8 @@ export default {
       try {
         const reqData = await request.json();
         const pages = Array.isArray(reqData.pages) ? reqData.pages : [];
-        if (pages.length === 0 || pages.length > 20) {
-          return new Response(JSON.stringify({ error: "1~20페이지 범위의 설문지 이미지를 전달해 주세요." }), {
+        if (pages.length === 0 || pages.length > 40) {
+          return new Response(JSON.stringify({ error: "1~40페이지 범위의 설문지 이미지를 전달해 주세요." }), {
             status: 400,
             headers: { ...corsHeaders, "Content-Type": "application/json" },
           });
