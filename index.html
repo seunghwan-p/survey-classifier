@@ -2862,7 +2862,6 @@
           ? Number(state.settings.concurrency)
           : 8;
         const uniquePages = [...new Set(state.questions.map(q => q.page))];
-        const uniquePageSet = new Set(uniquePages);
         const enabledSkipRules = (state.skipRules || []).filter(r =>
           r && r.enabled !== false && r.sourceQuestionId && r.triggerValue && (r.targets || []).length > 0
         );
@@ -2930,21 +2929,6 @@
             phase2Pages,
             phase2Scheduled: !hasSkipPhase,
           };
-        });
-
-        let excludedNoQuestionCount = 0;
-        groupStates.forEach(gs => {
-          if (gs.alreadyCompleted) return;
-          const missingSet = new Set(gs.g.missingPages || []);
-          const seenPageNums = new Set();
-          (gs.g.pages || []).forEach(p => {
-            if (!p || p.pageNum == null || seenPageNums.has(p.pageNum)) return;
-            seenPageNums.add(p.pageNum);
-            if (!p.file || p.file.isBlankPlaceholder) return;
-            if (missingSet.has(p.pageNum)) return;
-            if (uniquePageSet.has(p.pageNum)) return;
-            excludedNoQuestionCount++;
-          });
         });
 
         const tasks = [];
@@ -3034,7 +3018,6 @@
           const pct = totalPagesToCall > 0
             ? Math.round((completedPages / totalPagesToCall) * 100)
             : 100;
-          const excludedSuffix = excludedNoQuestionCount > 0 ? ` · 표지·빈페이지 ${excludedNoQuestionCount}장 제외` : '';
           const skipSuffix = skippedPageCount > 0 ? ` · 건너뜀 ${skippedPageCount}장` : '';
           const resumeSuffix = resume ? ` · 이어하기(기존 ${preservedCount}명 유지)` : '';
           const remainingPages = Math.max(0, totalPagesToCall - completedPages);
@@ -3046,7 +3029,7 @@
             const etaSec = (avgMsPerPage * remainingPages) / 1000;
             etaSuffix = ` · ${formatEtaKorean(etaSec)}`;
           }
-          statusText.textContent = `[실제 API · 동시 ${concurrency}개] 페이지 ${completedPages}/${totalPagesToCall}${excludedSuffix}${skipSuffix} · 응답자 ${completedGroups}/${total}명 완료${resumeSuffix}${etaSuffix}`;
+          statusText.textContent = `[실제 API · 동시 ${concurrency}개] 페이지 ${completedPages}/${totalPagesToCall}${skipSuffix} · 응답자 ${completedGroups}/${total}명 완료${resumeSuffix}${etaSuffix}`;
           bar.style.width = `${pct}%`;
           pctText.textContent = `${pct}%`;
         };
