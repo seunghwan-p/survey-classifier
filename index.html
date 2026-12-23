@@ -3026,7 +3026,7 @@
             const etaSec = (avgMsPerPage * remainingPages) / 1000;
             etaSuffix = ` · ${formatEtaKorean(etaSec)}`;
           }
-          statusText.textContent = `[실제 API · 동시 ${concurrency}개] 페이지 ${completedPages}/${totalPagesToCall} · 응답자 ${completedGroups}/${total}명 완료${resumeSuffix}${etaSuffix}`;
+          statusText.textContent = `페이지 ${completedPages}/${totalPagesToCall} · 응답자 ${completedGroups}/${total}명 완료${resumeSuffix}${etaSuffix}`;
           bar.style.width = `${pct}%`;
           pctText.textContent = `${pct}%`;
         };
