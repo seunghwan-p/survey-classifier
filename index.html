@@ -2732,7 +2732,6 @@
       const progressText = document.getElementById('haikuProgressText');
       const totalTargets = targets.length;
       const progressStartedAt = Date.now();
-      let completedTargets = 0;
       const updateHaikuProgress = (done) => {
         const pct = totalTargets > 0 ? Math.round((done / totalTargets) * 100) : 0;
         if (progressWrap) progressWrap.classList.remove('hidden');
@@ -2756,56 +2755,68 @@
       let touchedOpenReview = false;
 
       try {
-        for (let i = 0; i < targets.length; i++) {
-          const t = targets[i];
-          const r = t.result;
-          const resp = await callClaudeVerifyChoices(t.file, t.questions);
-          if (!resp || !resp.answers) {
-            summary.failedPages++;
-            completedTargets++;
-            updateHaikuProgress(completedTargets);
-            continue;
+        // 동시 4개 병렬 워커 풀: 페이지별 /verify-choices 호출을 최대 4개까지 동시에 진행한다.
+        const HAIKU_CONCURRENCY = 4;
+        let nextIdx = 0;
+        let doneCount = 0;
+        const workerCount = Math.min(HAIKU_CONCURRENCY, targets.length);
+        await Promise.all(Array.from({ length: workerCount }, async () => {
+          while (true) {
+            const idx = nextIdx++;
+            if (idx >= targets.length) break;
+            const t = targets[idx];
+            const r = t.result;
+            try {
+              const resp = await callClaudeVerifyChoices(t.file, t.questions);
+              if (!resp || !resp.answers) {
+                summary.failedPages++;
+                continue;
+              }
+              summary.calls++;
+              const usage = resp.usage || {};
+              summary.inputTokens += Number(usage.input_tokens) || 0;
+              summary.outputTokens += Number(usage.output_tokens) || 0;
+
+              t.questions.forEach(q => {
+                const ans = r.answers[q.id];
+                const h = resp.answers[q.id];
+                if (!ans || !h) return;
+                const haikuVal = String(h.value == null ? '' : h.value).trim();
+                if (!haikuVal) return; // 응답 누락 문항은 기존 답·확률 그대로 유지
+                const rawConf = Number(h.confidence);
+                const hConf = isNaN(rawConf) ? 0 : Math.max(0, Math.min(1, rawConf / 100));
+                // 최초 실행 시에만 기존 Jev 답·확률을 보존한다(재실행 시 덮어쓰지 않음)
+                if (ans.jevValue === undefined) ans.jevValue = ans.value;
+                if (ans.jevConfidence === undefined) ans.jevConfidence = ans.confidence;
+                const jevVal = String(ans.jevValue == null ? '' : ans.jevValue).trim();
+                ans.haikuValue = haikuVal;
+                ans.haikuConfidence = hConf;
+                ans.haikuAgreed = (haikuVal === jevVal);
+                // Haiku 5.5 결과·확률을 기준으로 답과 확률을 덮어쓴다
+                ans.value = haikuVal;
+                ans.confidence = hConf;
+                ans.model = 'claude-haiku-5-5';
+                ans.escalated = false;
+                // 판독불가·복수선택·보기 외 값·임계값 미만이면 검수 유지, 그 외에는 자동 완료 승격
+                const optList = (q.options || []).map(o => String(o == null ? '' : o).trim());
+                const validHaikuValue = haikuVal === '미응답' || optList.includes(haikuVal);
+                const keepReview = haikuVal === '판독불가' || haikuVal === '복수선택' || !validHaikuValue || hConf < choiceThr;
+                ans.needsReview = keepReview;
+                summary.updated++;
+                if (keepReview) summary.keptReview++; else summary.promoted++;
+                if (ans.haikuAgreed) summary.agreed++; else summary.mismatched++;
+              });
+
+              recomputeRespondentStatus(r);
+              if (openReviewR && r === openReviewR) touchedOpenReview = true;
+            } catch (err) {
+              summary.failedPages++;
+            } finally {
+              doneCount++;
+              updateHaikuProgress(doneCount);
+            }
           }
-          summary.calls++;
-          const usage = resp.usage || {};
-          summary.inputTokens += Number(usage.input_tokens) || 0;
-          summary.outputTokens += Number(usage.output_tokens) || 0;
-
-          t.questions.forEach(q => {
-            const ans = r.answers[q.id];
-            const h = resp.answers[q.id];
-            if (!ans || !h) return;
-            const haikuVal = String(h.value == null ? '' : h.value).trim();
-            if (!haikuVal) return; // 응답 누락 문항은 기존 답·확률 그대로 유지
-            const rawConf = Number(h.confidence);
-            const hConf = isNaN(rawConf) ? 0 : Math.max(0, Math.min(1, rawConf / 100));
-            // 최초 실행 시에만 기존 Jev 답·확률을 보존한다(재실행 시 덮어쓰지 않음)
-            if (ans.jevValue === undefined) ans.jevValue = ans.value;
-            if (ans.jevConfidence === undefined) ans.jevConfidence = ans.confidence;
-            const jevVal = String(ans.jevValue == null ? '' : ans.jevValue).trim();
-            ans.haikuValue = haikuVal;
-            ans.haikuConfidence = hConf;
-            ans.haikuAgreed = (haikuVal === jevVal);
-            // Haiku 5.5 결과·확률을 기준으로 답과 확률을 덮어쓴다
-            ans.value = haikuVal;
-            ans.confidence = hConf;
-            ans.model = 'claude-haiku-5-5';
-            ans.escalated = false;
-            // 판독불가·복수선택·보기 외 값·임계값 미만이면 검수 유지, 그 외에는 자동 완료 승격
-            const optList = (q.options || []).map(o => String(o == null ? '' : o).trim());
-            const validHaikuValue = haikuVal === '미응답' || optList.includes(haikuVal);
-            const keepReview = haikuVal === '판독불가' || haikuVal === '복수선택' || !validHaikuValue || hConf < choiceThr;
-            ans.needsReview = keepReview;
-            summary.updated++;
-            if (keepReview) summary.keptReview++; else summary.promoted++;
-            if (ans.haikuAgreed) summary.agreed++; else summary.mismatched++;
-          });
-
-          recomputeRespondentStatus(r);
-          if (openReviewR && r === openReviewR) touchedOpenReview = true;
-          completedTargets++;
-          updateHaikuProgress(completedTargets);
-        }
+        }));
       } finally {
         haikuCrossCheckRunning = false;
         if (progressWrap) progressWrap.classList.add('hidden');
