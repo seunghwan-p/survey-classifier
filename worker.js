@@ -1,3 +1,33 @@
+const CLAUDE_FETCH_TIMEOUT_MS = 30000; // /read-phone, /read-text (Haiku/Sonnet 호출당 30초)
+const EXTRACT_TEMPLATE_FETCH_TIMEOUT_MS = 45000; // /extract-template (다중 페이지 이미지 분석 45초)
+
+// Claude API 호출이 길어질 때 Worker가 무한 대기하지 않도록 AbortController로 타임아웃을 건다.
+async function fetchWithTimeout(url, options, timeoutMs) {
+  const canAbort = typeof AbortController === "function" && typeof setTimeout === "function";
+  const controller = canAbort ? new AbortController() : null;
+  let timer = null;
+  if (controller) {
+    timer = setTimeout(() => controller.abort(), timeoutMs);
+  }
+  try {
+    return await fetch(url, controller ? { ...options, signal: controller.signal } : { ...options });
+  } catch (err) {
+    const aborted = Boolean(
+      err && (err.name === "AbortError" || (controller && controller.signal && controller.signal.aborted))
+    );
+    if (aborted) {
+      const seconds = Math.round(timeoutMs / 1000);
+      const timeoutErr = new Error(`Claude API 응답 시간 초과 (${seconds}초)`);
+      timeoutErr.status = 504;
+      timeoutErr.isTimeout = true;
+      throw timeoutErr;
+    }
+    throw err;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
 export default {
   async fetch(request, env) {
     const ALLOWED_ORIGIN = "https://seunghwan-p.github.io";
@@ -45,7 +75,7 @@ export default {
 
     // 공통 Claude 이미지 판독 호출 헬퍼 (JSON 응답 파싱 포함, effort 기본값 사용)
     const callClaudeJson = async ({ model, maxTokens, img, prompt }) => {
-      const resp = await fetch("https://api.anthropic.com/v1/messages", {
+      const resp = await fetchWithTimeout("https://api.anthropic.com/v1/messages", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -73,7 +103,7 @@ export default {
             ],
           }],
         }),
-      });
+      }, CLAUDE_FETCH_TIMEOUT_MS);
 
       const text = await resp.text();
       if (!resp.ok) {
@@ -401,7 +431,7 @@ export default {
 11. JSON 객체 하나만 반환하세요.`,
         });
 
-        const claudeResp = await fetch("https://api.anthropic.com/v1/messages", {
+        const claudeResp = await fetchWithTimeout("https://api.anthropic.com/v1/messages", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -413,7 +443,7 @@ export default {
             max_tokens: 4096,
             messages: [{ role: "user", content: contentBlocks }],
           }),
-        });
+        }, EXTRACT_TEMPLATE_FETCH_TIMEOUT_MS);
 
         const claudeText = await claudeResp.text();
         if (!claudeResp.ok) {
@@ -448,7 +478,7 @@ export default {
         });
       } catch (err) {
         return new Response(JSON.stringify({ error: `템플릿 추출 실패: ${err.message}` }), {
-          status: 500,
+          status: err.isTimeout ? 504 : 500,
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
