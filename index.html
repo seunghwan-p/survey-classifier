@@ -4008,9 +4008,9 @@
           : rereadBtn('재판독', false);
         return `
           <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
-            <div class="flex items-center justify-between gap-2 mb-2">
-              <label class="text-xs font-bold text-slate-800">${escapeHtml(q.title)} <span class="text-slate-400 font-mono">(${q.id})</span></label>
-              <div class="flex items-center justify-end gap-1.5 shrink-0 flex-wrap">
+            <div class="flex flex-col gap-1.5 mb-2">
+              <label class="text-xs font-bold text-slate-800 leading-snug">${escapeHtml(q.title)} <span class="text-slate-400 font-mono font-normal">(${q.id})</span></label>
+              <div class="flex items-center justify-start gap-1.5 flex-wrap">
                 ${modelBadge}
                 ${haikuBadge}
                 <span class="text-[11px] font-mono ${ans.confidence < state.settings.choiceThreshold && q.type !== 'noul' ? 'text-amber-700 font-bold' : 'text-slate-500'}">${q.type === 'noul' ? '감지 확률' : '신뢰도'} ${Math.round(ans.confidence * 100)}%</span>
