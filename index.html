@@ -2660,7 +2660,7 @@
 
     function formatHaikuSummary(s) {
       const cost = `$${Number(s.estimatedUsd || 0).toFixed(4)}`;
-      return `Haiku 교차검증: ${s.calls}페이지 · 일치 ${s.agreed} · 불일치 ${s.mismatched} · 토큰 in ${s.inputTokens} / out ${s.outputTokens} · 예상 비용 ${cost}${s.failedPages ? ` · 실패 ${s.failedPages}페이지` : ''}`;
+      return `Haiku 반영: ${s.calls}페이지 · 갱신 ${s.updated || 0} (완료 승격 ${s.promoted || 0} · 검수 유지 ${s.keptReview || 0}) · 일치 ${s.agreed} · 불일치 ${s.mismatched} · 토큰 in ${s.inputTokens} / out ${s.outputTokens} · 예상 비용 ${cost}${s.failedPages ? ` · 실패 ${s.failedPages}페이지` : ''}`;
     }
 
     function renderHaikuSummaryUI() {
@@ -2703,7 +2703,8 @@
       haikuCrossCheckRunning = true;
       const btn = document.getElementById('haikuCrossCheckBtn');
       if (btn) { btn.disabled = true; btn.textContent = 'Haiku 검증 중...'; }
-      const summary = { calls: 0, agreed: 0, mismatched: 0, inputTokens: 0, outputTokens: 0, estimatedUsd: 0, failedPages: 0 };
+      const summary = { calls: 0, updated: 0, promoted: 0, keptReview: 0, agreed: 0, mismatched: 0, inputTokens: 0, outputTokens: 0, estimatedUsd: 0, failedPages: 0 };
+      const choiceThr = Number(state.settings.choiceThreshold) || 0.85;
       const openReviewR = state.reviewIndex >= 0 ? state.results[state.reviewIndex] : null;
       let touchedOpenReview = false;
 
@@ -2725,21 +2726,29 @@
             const h = resp.answers[q.id];
             if (!ans || !h) return;
             const haikuVal = String(h.value == null ? '' : h.value).trim();
-            const jevVal = String(ans.value == null ? '' : ans.value).trim();
+            if (!haikuVal) return; // 응답 누락 문항은 기존 답·확률 그대로 유지
             const rawConf = Number(h.confidence);
             const hConf = isNaN(rawConf) ? 0 : Math.max(0, Math.min(1, rawConf / 100));
+            // 최초 실행 시에만 기존 Jev 답·확률을 보존한다(재실행 시 덮어쓰지 않음)
+            if (ans.jevValue === undefined) ans.jevValue = ans.value;
+            if (ans.jevConfidence === undefined) ans.jevConfidence = ans.confidence;
+            const jevVal = String(ans.jevValue == null ? '' : ans.jevValue).trim();
             ans.haikuValue = haikuVal;
             ans.haikuConfidence = hConf;
-            if (haikuVal === jevVal) {
-              ans.needsReview = false;
-              ans.haikuAgreed = true;
-              summary.agreed++;
-            } else {
-              // 불일치 시 Jev 값·신뢰도는 덮어쓰지 않고 검수 필요 유지
-              ans.needsReview = true;
-              ans.haikuAgreed = false;
-              summary.mismatched++;
-            }
+            ans.haikuAgreed = (haikuVal === jevVal);
+            // Haiku 5.5 결과·확률을 기준으로 답과 확률을 덮어쓴다
+            ans.value = haikuVal;
+            ans.confidence = hConf;
+            ans.model = 'claude-haiku-5-5';
+            ans.escalated = false;
+            // 판독불가·복수선택·보기 외 값·임계값 미만이면 검수 유지, 그 외에는 자동 완료 승격
+            const optList = (q.options || []).map(o => String(o == null ? '' : o).trim());
+            const validHaikuValue = haikuVal === '미응답' || optList.includes(haikuVal);
+            const keepReview = haikuVal === '판독불가' || haikuVal === '복수선택' || !validHaikuValue || hConf < choiceThr;
+            ans.needsReview = keepReview;
+            summary.updated++;
+            if (keepReview) summary.keptReview++; else summary.promoted++;
+            if (ans.haikuAgreed) summary.agreed++; else summary.mismatched++;
           });
 
           recomputeRespondentStatus(r);
@@ -2763,7 +2772,7 @@
       if (summary.calls === 0) {
         showToast(`Haiku 교차검증 호출에 실패했습니다. (${summary.failedPages}페이지)` , 'error');
       } else {
-        showToast(msg, summary.mismatched > 0 || summary.failedPages > 0 ? 'warning' : 'success');
+        showToast(msg, summary.keptReview > 0 || summary.failedPages > 0 ? 'warning' : 'success');
       }
     }
 
@@ -3923,11 +3932,18 @@
       qContainer.innerHTML = pageQs.map(q => {
         const ans = r.answers[q.id] || { value: '', confidence: 0 };
         const modelBadge = renderModelBadge(ans);
-        const haikuBadge = ans.haikuValue
-          ? (ans.haikuAgreed
-              ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-semibold leading-none whitespace-nowrap bg-emerald-50 text-emerald-700 border-emerald-200" title="Haiku 5.5 교차검증 일치">Haiku 일치</span>`
-              : `<span class="inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-semibold leading-none whitespace-nowrap bg-indigo-50 text-indigo-700 border-indigo-200" title="Haiku 5.5 교차검증 불일치">Haiku: ${escapeHtml(ans.haikuValue)} (불일치)</span>`)
-          : '';
+        const hasJevOrigin = ans.jevValue !== undefined && ans.jevValue !== null;
+        const jevOriginText = hasJevOrigin ? String(ans.jevValue == null ? '' : ans.jevValue).trim() : '';
+        const curText = String(ans.value == null ? '' : ans.value).trim();
+        const haikuBadge = hasJevOrigin
+          ? (jevOriginText !== curText
+              ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-semibold leading-none whitespace-nowrap bg-indigo-50 text-indigo-700 border-indigo-200" title="Jev 답을 Haiku 5.5 결과로 반영">Jev: ${escapeHtml(jevOriginText)} → Haiku 반영</span>`
+              : `<span class="inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-semibold leading-none whitespace-nowrap bg-emerald-50 text-emerald-700 border-emerald-200" title="Haiku 5.5 교차검증 일치">Haiku 일치</span>`)
+          : (ans.haikuValue
+              ? (ans.haikuAgreed
+                  ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-semibold leading-none whitespace-nowrap bg-emerald-50 text-emerald-700 border-emerald-200" title="Haiku 5.5 교차검증 일치">Haiku 일치</span>`
+                  : `<span class="inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-semibold leading-none whitespace-nowrap bg-indigo-50 text-indigo-700 border-indigo-200" title="Haiku 5.5 교차검증 불일치">Haiku: ${escapeHtml(ans.haikuValue)} (불일치)</span>`)
+              : '');
         const qFile = r.pagesMap ? r.pagesMap[q.page] : null;
         const canReread = Boolean(qFile && !qFile.isBlankPlaceholder && qFile.dataUrl);
         const isRereading = (typeof rereadingQuestionIds !== 'undefined') && rereadingQuestionIds.has(q.id);
@@ -3967,7 +3983,8 @@
         if (q.type === 'choice' && q.multiSelect) {
           const box = document.getElementById(`reviewQDD_${q.id}`);
           const isAllowBlankMulti = q.allowBlank === true;
-          let blankSkipped = isAllowBlankMulti && String(ans.value || '').trim() === '미응답';
+          const hasBlankOption = isAllowBlankMulti || String(ans.value || '').trim() === '미응답';
+          let blankSkipped = hasBlankOption && String(ans.value || '').trim() === '미응답';
           const currentSelected = new Set(
             String(ans.value || '')
               .split(',')
@@ -4005,7 +4022,7 @@
               };
               wrap.appendChild(btn);
             });
-            if (isAllowBlankMulti) {
+            if (hasBlankOption) {
               const blankBtn = document.createElement('button');
               blankBtn.type = 'button';
               blankBtn.textContent = '미응답';
@@ -4042,6 +4059,7 @@
           if (q.options.length > 10) isSearchable = true;
           opts = q.options.map(o => ({ value: o, label: o, dot: 'bg-brand-500' }));
           if (q.allowBlank === true) opts.push({ value: '미응답', label: '미응답', dot: 'bg-slate-400', badge: '빈칸', badgeClass: 'bg-slate-100 text-slate-600' });
+          else if (String(ans.value || '').trim() === '미응답') opts.push({ value: '미응답', label: '미응답', dot: 'bg-slate-400', badge: '빈칸', badgeClass: 'bg-slate-100 text-slate-600' });
           if (!q.options.includes('미체크')) opts.push({ value: '미체크', label: '미체크', dot: 'bg-rose-500', badge: '누락', badgeClass: 'bg-rose-50 text-rose-700' });
           if (!q.options.includes('중복체크')) opts.push({ value: '중복체크', label: '중복체크', dot: 'bg-amber-500', badge: '중복', badgeClass: 'bg-amber-50 text-amber-700' });
         } else if (q.type === 'age' || q.type === 'number') {
@@ -4051,7 +4069,7 @@
             ...numRange.map(num => ({ value: num, label: q.type === 'age' ? `${num}세` : num, dot: 'bg-violet-500' })),
             { value: '미작성', label: '미작성', dot: 'bg-rose-500' },
             { value: '판독불가', label: '판독불가', dot: 'bg-amber-500' },
-            ...(q.allowBlank === true ? [{ value: '미응답', label: '미응답', dot: 'bg-slate-400' }] : []),
+            ...((q.allowBlank === true || String(ans.value || '').trim() === '미응답') ? [{ value: '미응답', label: '미응답', dot: 'bg-slate-400' }] : []),
           ];
         } else if (q.type === 'phone') {
           const inputEl = document.createElement('input');
