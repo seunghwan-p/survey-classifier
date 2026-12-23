@@ -396,7 +396,8 @@ export default {
       "type": "choice",
       "options": ["남성", "여성"],
       "multiSelect": false,
-      "hint": ""
+      "hint": "",
+      "allowBlank": false
     }
   ],
   "skipRules": [
@@ -428,7 +429,8 @@ export default {
     - "응답 후 ○번으로 이동"이나 triggerValue="any" 같은 무조건 이동은 skipRules에 넣지 마세요.
     - sourceQuestionId는 방금 생성한 questions의 id를 쓰고, targetType="page"는 그 **페이지 전체**가 통째로 생략될 때만 쓰세요(절대 현재 페이지 번호나 임의 숫자를 넣지 말고, 한 페이지 안의 일부 문항만 건너뛸 때는 targetType="question"을 쓰세요).
     - 이동 안내가 없으면 "skipRules": []로 두세요.
-11. JSON 객체 하나만 반환하세요.`,
+11. 대상자 전용(선택 응답) 문항 allowBlank: 페이지 상단·문항 앞·섹션 제목·안내 문구에 "기숙사 이용학생만 응답", "※ 해당자만 작성", "○○ 경험자만 응답", "이용자만 체크", "해당하는 경우에만 응답", "선택 응답", "건너뛰고 다음 문항으로" 등의 안내가 붙어 **특정 대상자만 답해 빈칸일 수 있는 문항**이면 그 문항 객체에 "allowBlank": true를 넣으세요. 일반 필수 문항이면 "allowBlank": false로 두세요(또는 생략). 이는 인쇄된 이동 안내를 추출하는 skipRules와 별개로, 해당되지 않는 응답자가 문항 전체를 비워 두는 경우를 자동 감지하기 위한 표시입니다.
+12. JSON 객체 하나만 반환하세요.`,
         });
 
         const claudeResp = await fetchWithTimeout("https://api.anthropic.com/v1/messages", {
@@ -467,6 +469,14 @@ export default {
           .trim();
 
         const templateObj = JSON.parse(cleaned);
+        // allowBlank는 명시된 경우 boolean으로 안전하게 보존하고, 없으면 생략 상태를 유지한다.
+        if (templateObj && Array.isArray(templateObj.questions)) {
+          templateObj.questions.forEach((q) => {
+            if (q && typeof q === "object" && q.allowBlank !== undefined) {
+              q.allowBlank = Boolean(q.allowBlank);
+            }
+          });
+        }
         return new Response(JSON.stringify({
           ok: true,
           model: claudeData.model || "claude-sonnet-5-6",
