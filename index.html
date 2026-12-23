@@ -2767,6 +2767,14 @@
     // ---- Resume (중단 후 남은 응답자만 이어하기) ----
     let isBatchClassifying = false;
 
+    // 배치 분류가 진행 중일 때는 실수로 탭을 닫거나 새로고침하지 않도록 브라우저 경고를 띄운다.
+    function handleBeforeUnload(e) {
+      if (!isBatchClassifying) return;
+      e.preventDefault();
+      e.returnValue = '';
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload);
+
     function getResumeClassificationInfo() {
       const results = Array.isArray(state.results) ? state.results : [];
       const completedIds = new Set(
@@ -2824,6 +2832,7 @@
 
       batchAborted = false;
       isBatchClassifying = true;
+      try {
       btn.disabled = true;
       const resumeBtn = document.getElementById('resumeClassifyBtn');
       if (resumeBtn) resumeBtn.disabled = true;
@@ -3182,6 +3191,9 @@
         updateResumeClassifyButton();
         switchTab(3);
       }, 420);
+      } finally {
+        isBatchClassifying = false;
+      }
     }
 
     // ---- Model Badge & Escalation Summary ----
