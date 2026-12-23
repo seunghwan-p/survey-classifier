@@ -124,7 +124,7 @@ export default {
         .replace(/\s*```$/, "")
         .trim();
 
-      return { parsed: JSON.parse(rawText), model: data.model || model };
+      return { parsed: JSON.parse(rawText), model: data.model || model, usage: data.usage || null };
     };
 
     // 휴대전화 번호 2단계 판독 엔드포인트 (1차 Haiku 5.5 -> 불확실 시 2차 Sonnet 5.6)
@@ -489,6 +489,85 @@ export default {
       } catch (err) {
         return new Response(JSON.stringify({ error: `템플릿 추출 실패: ${err.message}` }), {
           status: err.isTimeout ? 504 : 500,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+    }
+
+    // 객관식 교차검증 엔드포인트 (claude-haiku-5-5 고정, 2차 Sonnet 에스컬레이션 없음)
+    if (url.pathname === "/verify-choices") {
+      if (!env.ANTHROPIC_API_KEY) {
+        return new Response(JSON.stringify({ ok: false, error: "Worker에 ANTHROPIC_API_KEY 시크릿이 설정되어 있지 않습니다." }), {
+          status: 503,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      try {
+        const reqData = await request.json();
+        const img = reqData && reqData.image;
+        if (!img || !img.data) {
+          return new Response(JSON.stringify({ ok: false, error: "이미지 데이터가 필요합니다." }), {
+            status: 400,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+        const questions = Array.isArray(reqData.questions) ? reqData.questions : [];
+        if (questions.length === 0 || questions.length > 30) {
+          return new Response(JSON.stringify({ ok: false, error: "1~30개 범위의 객관식 문항을 전달해 주세요." }), {
+            status: 400,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+
+        const sanitizedQuestions = questions.map((q) => ({
+          id: String(q && q.id != null ? q.id : ""),
+          title: q && q.title != null ? String(q.title).slice(0, 300) : "",
+          options: Array.isArray(q && q.options) ? q.options.slice(0, 50).map((o) => String(o).slice(0, 100)) : [],
+          hint: q && q.hint != null ? String(q.hint).slice(0, 300) : "",
+        }));
+
+        const verifyPrompt = `설문지 스캔 페이지 이미지입니다. 아래 요청된 객관식 문항 각각에 대해 응답자가 실제로 표시한 체크(✓, V), 동그라미(○), 칠해진 보기를 정확히 판독해 JSON 객체 하나만 출력하세요.\n\n문항 목록(JSON):\n${JSON.stringify(sanitizedQuestions, null, 2)}\n\n출력 형식(JSON 외 설명·마크다운 금지):\n{"answers":{"<id>":{"value":"<option|미응답|복수선택|판독불가>","confidence":0}}}\n\n규칙:\n- 각 문항은 반드시 해당 문항의 options 목록에 있는 정확한 보기 문자열 하나를 value로 고르세요(목록에 없는 문자열을 새로 만들지 마세요).\n- 전혀 표시가 없으면 value는 "미응답", confidence는 높게(예: 95) 주세요.\n- 두 개 이상의 보기에 표시가 있으면 value는 "복수선택"으로 주세요.\n- 흐리거나 겹쳐서 불분명하면 가장 유력한 보기를 고르되 confidence를 낮추세요(0~100, 예: 55).\n- 아예 판독할 수 없으면 value는 "판독불가", confidence는 0으로 주세요.\n- 요청된 모든 문항 id를 빠짐없이 answers에 넣으세요.\n- 순수 JSON 객체만 출력하고 설명이나 코드펜스를 붙이지 마세요.`;
+
+        const claudeRes = await callClaudeJson({
+          model: "claude-haiku-5-5",
+          maxTokens: 2048,
+          img,
+          prompt: verifyPrompt,
+        });
+
+        const parsedObj = claudeRes.parsed && typeof claudeRes.parsed === "object" ? claudeRes.parsed : {};
+        const rawAnswers = parsedObj.answers && typeof parsedObj.answers === "object" ? parsedObj.answers : {};
+        const answers = {};
+        for (const q of sanitizedQuestions) {
+          const raw = rawAnswers[q.id];
+          let value = "판독불가";
+          let confidence = 0;
+          if (raw && typeof raw === "object") {
+            value = String(raw.value == null ? "" : raw.value).trim() || "판독불가";
+            const c = Number(raw.confidence);
+            confidence = Number.isFinite(c) ? Math.max(0, Math.min(100, c)) : 0;
+          } else if (typeof raw === "string") {
+            value = raw.trim() || "판독불가";
+          }
+          answers[q.id] = { value, confidence };
+        }
+
+        return new Response(JSON.stringify({
+          ok: true,
+          model: claudeRes.model || "claude-haiku-5-5",
+          answers,
+          usage: claudeRes.usage || null,
+        }), {
+          status: 200,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      } catch (err) {
+        const status = err && err.isTimeout ? 504 : (err && err.status && err.status >= 400 ? 502 : 500);
+        const payload = { ok: false, error: `객관식 검증 실패: ${err.message}` };
+        if (err && err.detail) payload.detail = err.detail;
+        return new Response(JSON.stringify(payload), {
+          status,
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
