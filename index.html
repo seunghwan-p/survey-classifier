@@ -2534,7 +2534,7 @@
           hint,
           ...(forceModel ? { forceModel } : {}),
         }),
-        signal: AbortSignal.timeout(25000),
+        signal: AbortSignal.timeout(65000),
       });
       if (!res.ok) return null;
       const data = await res.json().catch(() => null);
@@ -2563,7 +2563,7 @@
           hint,
           ...(forceModel ? { forceModel } : {}),
         }),
-        signal: AbortSignal.timeout(25000),
+        signal: AbortSignal.timeout(65000),
       });
       if (!res.ok) return null;
       const data = await res.json().catch(() => null);
