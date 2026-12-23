@@ -2951,7 +2951,6 @@
         }
         const preservedCount = completedGroups;
         let completedPages = 0;
-        let skippedPageCount = 0;
         let totalPagesToCall = tasks.length + groupStates.reduce((acc, gs) => acc + (hasSkipPhase ? gs.phase2Pages.length : 0), 0);
 
         const mergeResultsForState = () => {
@@ -2990,7 +2989,6 @@
           gs.phase2Pages.forEach(pTask => {
             const allQsSkipped = pTask.pageQs.every(q => gs.answers[q.id]?.skippedBy);
             if (skippedPages.has(pTask.pNum) || allQsSkipped) {
-              skippedPageCount++;
               gs.remaining--;
               totalPagesToCall = Math.max(completedPages, totalPagesToCall - 1);
             } else {
@@ -3018,7 +3016,6 @@
           const pct = totalPagesToCall > 0
             ? Math.round((completedPages / totalPagesToCall) * 100)
             : 100;
-          const skipSuffix = skippedPageCount > 0 ? ` · 건너뜀 ${skippedPageCount}장` : '';
           const resumeSuffix = resume ? ` · 이어하기(기존 ${preservedCount}명 유지)` : '';
           const remainingPages = Math.max(0, totalPagesToCall - completedPages);
           const elapsedMs = Math.max(0, Date.now() - batchStartMs);
@@ -3029,7 +3026,7 @@
             const etaSec = (avgMsPerPage * remainingPages) / 1000;
             etaSuffix = ` · ${formatEtaKorean(etaSec)}`;
           }
-          statusText.textContent = `[실제 API · 동시 ${concurrency}개] 페이지 ${completedPages}/${totalPagesToCall}${skipSuffix} · 응답자 ${completedGroups}/${total}명 완료${resumeSuffix}${etaSuffix}`;
+          statusText.textContent = `[실제 API · 동시 ${concurrency}개] 페이지 ${completedPages}/${totalPagesToCall} · 응답자 ${completedGroups}/${total}명 완료${resumeSuffix}${etaSuffix}`;
           bar.style.width = `${pct}%`;
           pctText.textContent = `${pct}%`;
         };
