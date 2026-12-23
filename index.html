@@ -2401,9 +2401,36 @@
     }
 
     // ---- Helper: Resize/rotate images for API (max 1568px — TypeSafe Images limit) ----
+    // 같은 페이지(이미지)·회전·maxDim의 리사이즈/회전 결과를 Jev·Claude 호출이 공유한다.
+    // 1,000명 배치에서도 메모리가 무한히 늘지 않도록 최근 64개까지만 보관한다(LRU).
+    const API_IMAGE_CACHE_MAX = 64;
+    const apiImageCache = new Map();
+    function buildApiImageCacheKey(dataUrl, maxDim, normRot) {
+      const s = String(dataUrl || '');
+      const head = s.slice(0, 32);
+      const mid = s.length > 64 ? s.slice(Math.floor(s.length / 2) - 16, Math.floor(s.length / 2) + 16) : '';
+      const tail = s.length > 32 ? s.slice(-32) : '';
+      return `${s.length}:${head}:${mid}:${tail}:${maxDim}:${normRot}`;
+    }
     function prepareImageForApi(dataUrl, maxDim = 1568, rotation = 0) {
       const normRot = ((Number(rotation) || 0) % 360 + 360) % 360;
+      const cacheKey = buildApiImageCacheKey(dataUrl, maxDim, normRot);
+      if (apiImageCache.has(cacheKey)) {
+        const hit = apiImageCache.get(cacheKey);
+        apiImageCache.delete(cacheKey);
+        apiImageCache.set(cacheKey, hit);
+        return Promise.resolve({ format: hit.format, base64Data: hit.base64Data });
+      }
       return new Promise((resolve) => {
+        const store = (result) => {
+          if (apiImageCache.has(cacheKey)) apiImageCache.delete(cacheKey);
+          apiImageCache.set(cacheKey, result);
+          while (apiImageCache.size > API_IMAGE_CACHE_MAX) {
+            const oldestKey = apiImageCache.keys().next().value;
+            apiImageCache.delete(oldestKey);
+          }
+          resolve({ format: result.format, base64Data: result.base64Data });
+        };
         const img = new Image();
         img.onload = () => {
           const w = img.naturalWidth || img.width;
@@ -2412,7 +2439,7 @@
             const mimeMatch = dataUrl.match(/^data:image\/(png|jpe?g);base64,/i);
             const format = mimeMatch ? (mimeMatch[1].toLowerCase() === 'jpg' ? 'jpeg' : mimeMatch[1].toLowerCase()) : 'png';
             const base64Data = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
-            resolve({ format, base64Data });
+            store({ format, base64Data });
             return;
           }
           const scale = (w <= maxDim && h <= maxDim) ? 1 : Math.min(1.5, maxDim / Math.max(w, h));
@@ -2434,13 +2461,13 @@
             ctx.drawImage(img, 0, 0, w, h, -nw / 2, -nh / 2, nw, nh);
           }
           const resizedUrl = canvas.toDataURL('image/jpeg', 0.90);
-          resolve({ format: 'jpeg', base64Data: resizedUrl.split(',')[1] });
+          store({ format: 'jpeg', base64Data: resizedUrl.split(',')[1] });
         };
         img.onerror = () => {
           const mimeMatch = dataUrl.match(/^data:image\/(png|jpe?g);base64,/i);
           const format = mimeMatch ? (mimeMatch[1].toLowerCase() === 'jpg' ? 'jpeg' : mimeMatch[1].toLowerCase()) : 'png';
           const base64Data = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
-          resolve({ format, base64Data });
+          store({ format, base64Data });
         };
         img.src = dataUrl;
       });
@@ -2516,7 +2543,7 @@
     async function callClaudeReadPhone(file, hint = '', forceModel = '') {
       const endpoint = (state.settings.apiEndpoint || '').trim().replace(/\/+$/, '');
       if (!endpoint || endpoint === 'https://api.typesafe.ai/v1/classify') return null;
-      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1600, file.rotation);
+      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1568, file.rotation);
       const res = await fetch(`${endpoint}/read-phone`, {
         method: 'POST',
         headers: {
@@ -2544,7 +2571,7 @@
     async function callClaudeReadText(file, title = '', hint = '', forceModel = '') {
       const endpoint = (state.settings.apiEndpoint || '').trim().replace(/\/+$/, '');
       if (!endpoint || endpoint === 'https://api.typesafe.ai/v1/classify') return null;
-      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1600, file.rotation);
+      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1568, file.rotation);
       const res = await fetch(`${endpoint}/read-text`, {
         method: 'POST',
         headers: {
