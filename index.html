@@ -1338,7 +1338,7 @@
         const targetFiles = realFiles.slice(0, 40);
         const pages = [];
         for (const f of targetFiles) {
-          const { format, base64Data } = await prepareImageForApi(f.dataUrl, 1280);
+          const { format, base64Data } = await prepareImageForApi(f.dataUrl, 1280, f.rotation);
           pages.push({
             page: pages.length + 1,
             media_type: `image/${format === 'jpg' ? 'jpeg' : format}`,
@@ -2415,28 +2415,39 @@
       return questionsObj;
     }
 
-    // ---- Helper: Resize images for API (max 1568px — TypeSafe Images limit) ----
-    function prepareImageForApi(dataUrl, maxDim = 1568) {
+    // ---- Helper: Resize/rotate images for API (max 1568px — TypeSafe Images limit) ----
+    function prepareImageForApi(dataUrl, maxDim = 1568, rotation = 0) {
+      const normRot = ((Number(rotation) || 0) % 360 + 360) % 360;
       return new Promise((resolve) => {
         const img = new Image();
         img.onload = () => {
           const w = img.naturalWidth || img.width;
           const h = img.naturalHeight || img.height;
-          if (w <= maxDim && h <= maxDim) {
+          if (normRot === 0 && w <= maxDim && h <= maxDim) {
             const mimeMatch = dataUrl.match(/^data:image\/(png|jpe?g);base64,/i);
             const format = mimeMatch ? (mimeMatch[1].toLowerCase() === 'jpg' ? 'jpeg' : mimeMatch[1].toLowerCase()) : 'png';
             const base64Data = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
             resolve({ format, base64Data });
             return;
           }
-          const scale = Math.min(1.5, maxDim / Math.max(w, h));
+          const scale = (w <= maxDim && h <= maxDim) ? 1 : Math.min(1.5, maxDim / Math.max(w, h));
           const nw = Math.min(maxDim, Math.floor(w * scale));
           const nh = Math.min(maxDim, Math.floor(h * scale));
+          const swap = normRot === 90 || normRot === 270;
+          const cw = swap ? nh : nw;
+          const ch = swap ? nw : nh;
           const canvas = document.createElement('canvas');
-          canvas.width = nw;
-          canvas.height = nh;
+          canvas.width = cw;
+          canvas.height = ch;
           const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0, w, h, 0, 0, nw, nh);
+          if (normRot === 0) {
+            ctx.drawImage(img, 0, 0, w, h, 0, 0, nw, nh);
+          } else {
+            const rad = (normRot * Math.PI) / 180;
+            ctx.translate(cw / 2, ch / 2);
+            ctx.rotate(rad);
+            ctx.drawImage(img, 0, 0, w, h, -nw / 2, -nh / 2, nw, nh);
+          }
           const resizedUrl = canvas.toDataURL('image/jpeg', 0.90);
           resolve({ format: 'jpeg', base64Data: resizedUrl.split(',')[1] });
         };
@@ -2452,7 +2463,7 @@
 
     // ---- Real API Call for One Page (with retry) ----
     async function callJevApiSingle(file, pageNum, qsList, maxRetries = 3) {
-      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1568);
+      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1568, file.rotation);
       const assetKey = `survey_page_${pageNum}`;
       const payload = {
         model: state.settings.model,
@@ -2520,7 +2531,7 @@
     async function callClaudeReadPhone(file, hint = '', forceModel = '') {
       const endpoint = (state.settings.apiEndpoint || '').trim().replace(/\/+$/, '');
       if (!endpoint || endpoint === 'https://api.typesafe.ai/v1/classify') return null;
-      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1600);
+      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1600, file.rotation);
       const res = await fetch(`${endpoint}/read-phone`, {
         method: 'POST',
         headers: {
@@ -2548,7 +2559,7 @@
     async function callClaudeReadText(file, title = '', hint = '', forceModel = '') {
       const endpoint = (state.settings.apiEndpoint || '').trim().replace(/\/+$/, '');
       if (!endpoint || endpoint === 'https://api.typesafe.ai/v1/classify') return null;
-      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1600);
+      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1600, file.rotation);
       const res = await fetch(`${endpoint}/read-text`, {
         method: 'POST',
         headers: {
