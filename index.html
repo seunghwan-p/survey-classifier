@@ -288,37 +288,45 @@
         </div>
 
         <!-- Toolbar -->
-        <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div class="flex flex-wrap items-center gap-2">
-            <div id="statusFilterDropdown" class="w-52 sm:hidden"></div>
-            <div class="hidden sm:flex items-center gap-1 bg-slate-200/70 p-1 rounded-xl">
-              <button onclick="setFilter('all')" id="filterAll" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap">전체</button>
-              <button onclick="setFilter('완료')" id="filterDone" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap">완료</button>
-              <button onclick="setFilter('검수 필요')" id="filterReview" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap">검수 필요</button>
-              <button onclick="setFilter('페이지 누락')" id="filterMissing" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap">페이지 누락</button>
+        <div class="space-y-2">
+          <!-- 1줄: 필터 · 작업 -->
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <div id="statusFilterDropdown" class="w-52 sm:hidden"></div>
+              <div class="hidden sm:flex items-center gap-1 bg-slate-200/70 p-1 rounded-xl">
+                <button onclick="setFilter('all')" id="filterAll" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap">전체</button>
+                <button onclick="setFilter('완료')" id="filterDone" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap">완료</button>
+                <button onclick="setFilter('검수 필요')" id="filterReview" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap">검수 필요</button>
+                <button onclick="setFilter('페이지 누락')" id="filterMissing" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap">페이지 누락</button>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center justify-end gap-2 shrink-0">
+              <button onclick="runHaikuCrossCheck()" id="haikuCrossCheckBtn" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-indigo-700 bg-white border border-indigo-300 rounded-lg hover:bg-indigo-50 transition-colors shadow-sm" title="검수 필요 객관식 문항을 Haiku 5.5로 교차검증합니다">
+                Haiku 교차검증
+              </button>
+              <button onclick="resetResults()" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 hover:text-rose-600 transition-colors">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                결과 초기화
+              </button>
             </div>
           </div>
-
-          <div class="flex items-center gap-2 shrink-0">
-            <button onclick="runHaikuCrossCheck()" id="haikuCrossCheckBtn" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-indigo-700 bg-white border border-indigo-300 rounded-lg hover:bg-indigo-50 transition-colors shadow-sm" title="검수 필요 객관식 문항을 Haiku 5.5로 교차검증합니다">
-              Haiku 교차검증
-            </button>
-            <button onclick="resetResults()" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 hover:text-rose-600 transition-colors">
-              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-              결과 초기화
-            </button>
-            <button onclick="downloadCSV()" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors shadow-sm">
-              <i data-lucide="file-text" class="w-3.5 h-3.5 text-slate-500"></i>
-              CSV
-            </button>
-            <button onclick="downloadExcel()" class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 transition-colors shadow-sm">
-              <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>
-              엑셀(.xlsx) 다운로드
-            </button>
-            <button onclick="downloadJSON()" id="downloadJsonBtn" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-brand-700 bg-brand-50 border border-brand-200 rounded-lg hover:bg-brand-100 transition-colors shadow-sm" title="문항·응답·신뢰도·판독 모델을 AI 분석용 JSON으로 내보냅니다">
-              <i data-lucide="file-code-2" class="w-3.5 h-3.5 text-brand-600"></i>
-              JSON 내보내기
-            </button>
+          <!-- 2줄: 내보내기 -->
+          <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-slate-50/70 border border-slate-200/80 rounded-xl">
+            <span class="text-[11px] font-semibold text-slate-500 whitespace-nowrap">내보내기</span>
+            <div class="flex flex-wrap items-center justify-end gap-2">
+              <button onclick="downloadExcel()" class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 transition-colors shadow-sm">
+                <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>
+                엑셀(.xlsx)
+              </button>
+              <button onclick="downloadJSON()" id="downloadJsonBtn" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors shadow-sm" title="문항·응답·신뢰도·판독 모델을 AI 분석용 JSON으로 내보냅니다">
+                <i data-lucide="file-code-2" class="w-3.5 h-3.5 text-brand-600"></i>
+                JSON
+              </button>
+              <button onclick="downloadCSV()" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors shadow-sm">
+                <i data-lucide="file-text" class="w-3.5 h-3.5 text-slate-500"></i>
+                CSV
+              </button>
+            </div>
           </div>
         </div>
 
