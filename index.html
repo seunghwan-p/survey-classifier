@@ -315,6 +315,10 @@
               <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>
               엑셀(.xlsx) 다운로드
             </button>
+            <button onclick="downloadJSON()" id="downloadJsonBtn" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-brand-700 bg-brand-50 border border-brand-200 rounded-lg hover:bg-brand-100 transition-colors shadow-sm" title="문항·응답·신뢰도·판독 모델을 AI 분석용 JSON으로 내보냅니다">
+              <i data-lucide="file-code-2" class="w-3.5 h-3.5 text-brand-600"></i>
+              JSON 내보내기
+            </button>
           </div>
         </div>
 
@@ -3755,6 +3759,135 @@
 
       XLSX.writeFile(wb, `jev_survey_results_${new Date().toISOString().slice(0, 10)}.xlsx`);
       showToast('엑셀(.xlsx) 파일이 다운로드되었습니다.', 'success');
+    }
+
+    // ---- AI 분석용 JSON 내보내기 ----
+    function buildJsonExportFilename(date) {
+      const d = date instanceof Date && !isNaN(date.getTime()) ? date : new Date();
+      const pad2 = (n) => String(n).padStart(2, '0');
+      return `jev_survey_results_${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}_${pad2(d.getHours())}${pad2(d.getMinutes())}.json`;
+    }
+
+    function buildJsonExportPayload(exportedAt) {
+      const questions = Array.isArray(state.questions) ? state.questions : [];
+      const results = Array.isArray(state.results) ? state.results : [];
+      const skipRules = Array.isArray(state.skipRules) ? state.skipRules : [];
+      const now = exportedAt instanceof Date ? exportedAt : new Date();
+      const iso = isNaN(now.getTime()) ? new Date().toISOString() : now.toISOString();
+
+      const exportQuestions = questions.filter(q => q && typeof q === 'object').map(q => {
+        const item = {
+          id: q.id,
+          page: q.page,
+          type: q.type,
+          text: q.title === undefined || q.title === null ? '' : String(q.title),
+          multiSelect: Boolean(q.multiSelect),
+          allowBlank: q.allowBlank === true,
+          options: Array.isArray(q.options) ? q.options.map(o => String(o)) : [],
+        };
+        if (q.prompt) item.prompt = String(q.prompt);
+        if (q.hint) item.hint = String(q.hint);
+        return item;
+      });
+
+      const exportSkipRules = skipRules.filter(r => r && typeof r === 'object').map(r => {
+        const item = {
+          id: r.id,
+          sourceQuestionId: r.sourceQuestionId,
+          operator: r.operator === 'not_equals' ? 'not_equals' : 'equals',
+          triggerValue: r.triggerValue === undefined || r.triggerValue === null ? '' : String(r.triggerValue),
+          targetType: r.targetType === 'question' ? 'question' : 'page',
+          targets: Array.isArray(r.targets) ? r.targets.map(t => String(t)) : [],
+          label: r.label || '해당없음',
+          enabled: r.enabled !== false,
+        };
+        if (r.note) item.note = String(r.note);
+        return item;
+      });
+
+      const exportRespondents = results.filter(r => r && typeof r === 'object').map(r => {
+        const answers = r.answers && typeof r.answers === 'object' ? r.answers : {};
+        const expAnswers = {};
+        questions.filter(q => q && typeof q === 'object').forEach(q => {
+          const ans = answers[q.id];
+          const entry = {};
+          if (!ans || typeof ans !== 'object') {
+            entry.value = null;
+            entry.confidence = null;
+            entry.model = null;
+            entry.needsReview = true;
+          } else {
+            entry.value = ans.value === undefined ? null : ans.value;
+            const confNum = Number(ans.confidence);
+            entry.confidence = (ans.confidence === undefined || ans.confidence === null || isNaN(confNum)) ? null : confNum;
+            entry.model = ans.model ? String(ans.model) : null;
+            entry.needsReview = typeof ans.needsReview === 'boolean' ? ans.needsReview : isQuestionNeedsReview(q, ans);
+            if (ans.jevValue !== undefined && ans.jevValue !== null) entry.jevValue = ans.jevValue;
+            if (typeof ans.jevConfidence === 'number' && !isNaN(ans.jevConfidence)) entry.jevConfidence = ans.jevConfidence;
+            if (ans.haikuValue !== undefined && ans.haikuValue !== null) entry.haikuValue = ans.haikuValue;
+            if (typeof ans.haikuConfidence === 'number' && !isNaN(ans.haikuConfidence)) entry.haikuConfidence = ans.haikuConfidence;
+            if (typeof ans.haikuAgreed === 'boolean') entry.haikuAgreed = ans.haikuAgreed;
+            if (ans.escalated === true) entry.escalated = true;
+            if (ans.skippedBy) entry.skippedBy = String(ans.skippedBy);
+          }
+          expAnswers[q.id] = entry;
+        });
+
+        const respondent = {
+          id: r.respondentId,
+          status: r.status,
+          needsReview: r.status === '검수 필요',
+        };
+        if (r.name) respondent.name = String(r.name);
+        const sourceFiles = r.pagesMap && typeof r.pagesMap === 'object'
+          ? Object.keys(r.pagesMap)
+              .sort((a, b) => Number(a) - Number(b))
+              .map(k => r.pagesMap[k] && r.pagesMap[k].name)
+              .filter(Boolean)
+              .map(String)
+          : [];
+        if (sourceFiles.length) respondent.sourceFiles = sourceFiles;
+        if (Array.isArray(r.missingPages) && r.missingPages.length) respondent.missingPages = r.missingPages.slice();
+        if (r.memo) respondent.memo = String(r.memo);
+        respondent.answers = expAnswers;
+        return respondent;
+      });
+
+      return {
+        exportedAt: iso,
+        app: 'survey-classifier',
+        schemaVersion: 1,
+        summary: {
+          totalRespondents: results.length,
+          completedCount: results.filter(r => r && r.status === '완료').length,
+          needsReviewCount: results.filter(r => r && r.status === '검수 필요').length,
+          totalQuestions: questions.length,
+          totalPages: Number(state.totalPages) || 0,
+          skipRuleCount: exportSkipRules.filter(r => r.enabled).length,
+        },
+        questions: exportQuestions,
+        skipRules: exportSkipRules,
+        respondents: exportRespondents,
+      };
+    }
+
+    function downloadJSON() {
+      if (!state.results || !state.results.length) {
+        showToast('추출할 결과가 없습니다.', 'warning');
+        return;
+      }
+      const now = new Date();
+      const jsonText = JSON.stringify(buildJsonExportPayload(now), null, 2);
+      const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = buildJsonExportFilename(now);
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast('AI 분석용 JSON 파일이 다운로드되었습니다.', 'success');
     }
 
     // ---- Review Slide-Over Panel ----
