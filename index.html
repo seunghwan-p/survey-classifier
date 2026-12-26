@@ -86,6 +86,26 @@
     #resultsTableHead th { border-bottom: 1px solid #e2e8f0; }
     #resultsTableBody td { border-bottom: 1px solid #f1f5f9; }
     #resultsTableBody tr:last-child td { border-bottom: 0; }
+
+    /* 결과 표 스크롤 컨테이너: 이 요소 안에서만 가로 스크롤한다.
+       position: relative + contain: paint 로 iOS Safari에서 표 폭이 페이지(body) overflow로 새는 현상을 막는다.
+       (표 안 sticky 셀은 스크롤 컨테이너 기준으로 그대로 고정된다.) */
+    #resultsTableScroll {
+      position: relative;
+      -webkit-overflow-scrolling: touch;
+      contain: paint;
+    }
+
+    /* 페이지 레벨 가로 스크롤 방지: 전체 보기를 옆으로 밀어도 페이지·상단 보기 바가 함께 밀리지 않게 한다.
+       overflow-x: hidden 은 sticky 헤더(top-0)를 깨뜨리므로 clip 을 쓰고, 미지원 구형 브라우저만 hidden 폴백. */
+    html, body {
+      width: 100%;
+      max-width: 100%;
+      overflow-x: clip;
+    }
+    @supports not (overflow-x: clip) {
+      html, body { overflow-x: hidden; }
+    }
   </style>
 </head>
 <body class="bg-[#F7F7F5] text-slate-900 font-sans antialiased min-h-screen flex flex-col">
@@ -364,11 +384,11 @@
     </section>
 
     <!-- ==================== SECTION 2: 결과 및 검수 대시보드 ==================== -->
-    <section id="workspaceResultsSection" class="min-w-0 max-w-full space-y-5">
+    <section id="workspaceResultsSection" class="w-full min-w-0 max-w-full space-y-5">
       <div id="emptyResultsState" class="hidden"></div>
 
       <!-- Dashboard Content -->
-      <div id="dashboardContent" class="hidden space-y-5 min-w-0 max-w-full overflow-x-clip">
+      <div id="dashboardContent" class="hidden w-full space-y-5 min-w-0 max-w-full overflow-x-clip">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2">
             <h2 class="text-base sm:text-lg font-bold text-slate-900 tracking-tight">분류 결과 및 검수</h2>
@@ -474,8 +494,8 @@
         </div>
 
         <!-- 1-Row-Per-Respondent Table -->
-        <div class="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden min-w-0 max-w-full">
-          <div id="resultsTableScroll" class="overflow-x-auto overscroll-x-contain max-w-full min-w-0">
+        <div class="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden w-full min-w-0 max-w-full">
+          <div id="resultsTableScroll" class="relative overflow-x-auto overscroll-x-contain w-full max-w-full min-w-0">
             <table class="w-full text-left border-separate border-spacing-0">
               <thead id="resultsTableHead" class="bg-slate-50 text-xs font-semibold text-slate-600 whitespace-nowrap"></thead>
               <tbody id="resultsTableBody" class="text-sm"></tbody>
@@ -4356,9 +4376,24 @@
       renderDashboard();
     }
 
+    function resetResultsTableScroll() {
+      // 보기/페이지 필터가 바뀌면 표 가로 스크롤을 맨 왼쪽으로 되돌린다.
+      // (전체 보기에서 오른쪽으로 밀어 둔 scrollLeft가 요약 보기·다른 페이지 필터에 남아 왼쪽 열이 잘리던 문제)
+      const wrap = document.getElementById('resultsTableScroll');
+      if (wrap) wrap.scrollLeft = 0;
+      if (typeof requestAnimationFrame === 'function') {
+        // iOS Safari는 DOM 교체 직후 스크롤 위치를 다시 계산할 때가 있어 한 프레임 뒤에도 한 번 더 맞춘다.
+        requestAnimationFrame(() => {
+          const el = document.getElementById('resultsTableScroll');
+          if (el) el.scrollLeft = 0;
+        });
+      }
+    }
+
     function setResultsViewMode(mode) {
       state.resultsViewMode = mode === 'full' ? 'full' : 'summary';
       renderDashboard();
+      resetResultsTableScroll();
     }
 
     function setResultsPageFilter(page) {
@@ -4369,6 +4404,7 @@
         state.resultsPageFilter = Number.isFinite(n) && n > 0 ? n : 'all';
       }
       renderDashboard();
+      resetResultsTableScroll();
     }
 
     function openReviewPanelAtPage(idx, page) {
