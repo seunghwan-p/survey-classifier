@@ -210,7 +210,7 @@ function encodeFileMeta(row) {
   };
 }
 
-function encodeProject(row, includeData = true) {
+function encodeProject(row, includeData = true, resultsOverride = undefined) {
   const base = {
     id: row.id,
     name: row.name,
@@ -223,7 +223,7 @@ function encodeProject(row, includeData = true) {
     settings: safeJsonParse(row.settings_json, {}),
     questions: safeJsonParse(row.questions_json, []),
     skipRules: safeJsonParse(row.skip_rules_json, []),
-    results: safeJsonParse(row.results_json, []),
+    results: resultsOverride !== undefined ? resultsOverride : safeJsonParse(row.results_json, []),
     haikuSummary: safeJsonParse(row.haiku_summary_json, null),
   };
 }
@@ -474,6 +474,142 @@ async function handleAuth(request, env, url) {
   return jsonResponse({ error: "Not Found" }, 404);
 }
 
+// ---- 응답자 1명 = 1행 결과 저장소(project_results) 헬퍼 ----
+// projects.results_json 통문자열 대신 응답자 1명의 결과를 1행으로 저장한다.
+const RESULT_ROWS_PER_INSERT = 16; // 행 1개당 바인딩 6개 -> D1 바인딩 한도(100) 이내
+const RESULT_DELETE_CHUNK = 90; // project_id·user_id(2) + 최대 90 = 92개
+const RESULT_SYNC_BATCH_STMTS = 20; // env.DB.batch() 한 번에 보내는 문장 수 상한
+const MAX_RESULT_JSON_CHARS = 1024 * 1024; // 응답자 1명 결과 상한(1MB, D1 행 한도 2MB 여유)
+
+function decodePathPart(part) {
+  try {
+    return decodeURIComponent(part);
+  } catch (e) {
+    return part;
+  }
+}
+
+// project_results 에서 응답자 1명 = 1행을 row_index 순서로 조회해 project.results 배열로 조립한다.
+// project_results 가 0행이고 레거시 results_json 이 남아 있을 때만 레거시로 폴백한다.
+async function loadProjectResults(env, userId, projectId, legacyJson) {
+  const res = await env.DB
+    .prepare("SELECT respondent_id, row_index, data_json, updated_at FROM project_results WHERE project_id = ? AND user_id = ? ORDER BY row_index ASC, respondent_id ASC")
+    .bind(projectId, userId)
+    .all();
+  const rows = (res && res.results) || [];
+  if (rows.length > 0) {
+    const out = [];
+    for (let i = 0; i < rows.length; i++) {
+      const parsed = safeJsonParse(rows[i].data_json, null);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) out.push(parsed);
+    }
+    return out;
+  }
+  const legacy = safeJsonParse(legacyJson, []);
+  return Array.isArray(legacy) ? legacy : [];
+}
+
+// 레거시 projects.results_json(통문자열)을 project_results(응답자 1명 1행)로 옮기고 레거시 컬럼을 NULL 로 비운다.
+// 이미 있는 행은 덮어쓰지 않는다(INSERT OR IGNORE).
+async function migrateLegacyResultsToRows(env, userId, projectId, legacyJson) {
+  if (legacyJson == null || legacyJson === "") return 0;
+  const legacy = safeJsonParse(legacyJson, []);
+  const items = Array.isArray(legacy) ? legacy : [];
+  const nowIso = new Date().toISOString();
+  const seen = new Set();
+  const stmts = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    if (item.respondentId == null) continue;
+    const rid = String(item.respondentId);
+    if (!rid || seen.has(rid)) continue;
+    const json = item.respondentId === rid ? JSON.stringify(item) : JSON.stringify({ ...item, respondentId: rid });
+    if (json.length > MAX_RESULT_JSON_CHARS) continue;
+    seen.add(rid);
+    stmts.push(
+      env.DB.prepare("INSERT OR IGNORE INTO project_results (project_id, user_id, respondent_id, row_index, data_json, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(projectId, userId, rid, i, json, nowIso)
+    );
+  }
+  stmts.push(env.DB.prepare("UPDATE projects SET results_json = NULL WHERE id = ? AND user_id = ?").bind(projectId, userId));
+  for (let i = 0; i < stmts.length; i += RESULT_SYNC_BATCH_STMTS) {
+    await env.DB.batch(stmts.slice(i, i + RESULT_SYNC_BATCH_STMTS));
+  }
+  return seen.size;
+}
+
+function normalizeResultsPayload(list) {
+  const items = [];
+  const indexByRid = new Map();
+  let tooLarge = false;
+  for (let i = 0; i < list.length; i++) {
+    const raw = list[i];
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    if (raw.respondentId == null) continue;
+    const rid = String(raw.respondentId);
+    if (!rid) continue;
+    const copy = raw.respondentId === rid ? raw : { ...raw, respondentId: rid };
+    const dataJson = JSON.stringify(copy);
+    if (dataJson.length > MAX_RESULT_JSON_CHARS) {
+      tooLarge = true;
+      continue;
+    }
+    if (indexByRid.has(rid)) {
+      items[indexByRid.get(rid)].dataJson = dataJson;
+    } else {
+      indexByRid.set(rid, items.length);
+      items.push({ respondentId: rid, rowIndex: i, dataJson });
+    }
+  }
+  return { items, tooLarge };
+}
+
+// PATCH 의 전체 results 배열을 project_results 로 동기화한다.
+// 여러 행을 한 문장으로 UPSERT(바인딩 100개 이내)하고, 목록에서 빠진 기존 행은 삭제한다.
+async function syncProjectResultsFull(env, userId, projectId, items) {
+  const nowIso = new Date().toISOString();
+  const upsertStmts = [];
+  for (let i = 0; i < items.length; i += RESULT_ROWS_PER_INSERT) {
+    const chunk = items.slice(i, i + RESULT_ROWS_PER_INSERT);
+    const tuples = [];
+    const binds = [];
+    for (let j = 0; j < chunk.length; j++) {
+      tuples.push("(?, ?, ?, ?, ?, ?)");
+      const it = chunk[j];
+      binds.push(projectId, userId, it.respondentId, it.rowIndex, it.dataJson, nowIso);
+    }
+    const sql = "INSERT INTO project_results (project_id, user_id, respondent_id, row_index, data_json, updated_at) VALUES " +
+      tuples.join(", ") +
+      " ON CONFLICT(project_id, respondent_id) DO UPDATE SET user_id = excluded.user_id, row_index = excluded.row_index, data_json = excluded.data_json, updated_at = excluded.updated_at";
+    upsertStmts.push(env.DB.prepare(sql).bind(...binds));
+  }
+  for (let i = 0; i < upsertStmts.length; i += RESULT_SYNC_BATCH_STMTS) {
+    await env.DB.batch(upsertStmts.slice(i, i + RESULT_SYNC_BATCH_STMTS));
+  }
+  const existingRes = await env.DB
+    .prepare("SELECT respondent_id FROM project_results WHERE project_id = ? AND user_id = ?")
+    .bind(projectId, userId)
+    .all();
+  const keep = new Set(items.map((it) => it.respondentId));
+  const drop = ((existingRes && existingRes.results) || [])
+    .map((r) => String(r.respondent_id))
+    .filter((rid) => !keep.has(rid));
+  const deleteStmts = [];
+  for (let i = 0; i < drop.length; i += RESULT_DELETE_CHUNK) {
+    const chunk = drop.slice(i, i + RESULT_DELETE_CHUNK);
+    const placeholders = chunk.map(() => "?").join(", ");
+    deleteStmts.push(
+      env.DB.prepare(`DELETE FROM project_results WHERE project_id = ? AND user_id = ? AND respondent_id IN (${placeholders})`)
+        .bind(projectId, userId, ...chunk)
+    );
+  }
+  for (let i = 0; i < deleteStmts.length; i += RESULT_SYNC_BATCH_STMTS) {
+    await env.DB.batch(deleteStmts.slice(i, i + RESULT_SYNC_BATCH_STMTS));
+  }
+  return { upserted: items.length, deleted: drop.length };
+}
+
 // ---- /projects/* 라우터 (전부 user_id = authUser.id 로 격리) ----
 async function handleProjects(request, env, url) {
   if (!env.DB) return jsonResponse({ error: "D1 바인딩(DB)이 설정되어 있지 않습니다." }, 503);
@@ -484,16 +620,26 @@ async function handleProjects(request, env, url) {
   const pathname = url.pathname;
   const rest = pathname.replace(/^\/projects\/?/, "");
   const parts = rest ? rest.split("/").filter(Boolean) : [];
-  const projectId = parts[0] ? decodeURIComponent(parts[0]) : "";
+  const projectId = parts[0] ? decodePathPart(parts[0]) : "";
   const sub = parts[1] || "";
-  const fileId = parts[2] ? decodeURIComponent(parts[2]) : "";
+  const fileId = parts[2] ? decodePathPart(parts[2]) : "";
 
   // ---- /projects ----
   if (!projectId) {
     if (method === "GET") {
+      // 목록 조회는 results_json 통문자열을 읽지 않는다. project_results COUNT(*) 집계를 쓰고,
+      // 행이 하나도 없는 레거시 프로젝트만 SQL 안에서 json_array_length 로 길이만 계산한다.
       const projRes = await env.DB
-        .prepare("SELECT id, name, created_at, updated_at, results_json FROM projects WHERE user_id = ? ORDER BY updated_at DESC")
-        .bind(user.id)
+        .prepare(
+          "SELECT p.id AS id, p.name AS name, p.created_at AS created_at, p.updated_at AS updated_at, " +
+          "COALESCE(rc.result_count, CASE WHEN p.results_json IS NULL THEN 0 " +
+          "WHEN json_valid(p.results_json) THEN (CASE WHEN json_type(p.results_json) = 'array' THEN json_array_length(p.results_json) ELSE 0 END) " +
+          "ELSE 0 END) AS result_count " +
+          "FROM projects p LEFT JOIN (" +
+          "SELECT project_id, COUNT(*) AS result_count FROM project_results WHERE user_id = ? GROUP BY project_id" +
+          ") rc ON rc.project_id = p.id WHERE p.user_id = ? ORDER BY p.updated_at DESC"
+        )
+        .bind(user.id, user.id)
         .all();
       const aggRes = await env.DB
         .prepare("SELECT project_id, COUNT(*) AS file_count, COALESCE(SUM(size_bytes), 0) AS total_bytes FROM project_files WHERE user_id = ? GROUP BY project_id")
@@ -505,7 +651,6 @@ async function handleProjects(request, env, url) {
       });
       const projects = ((projRes && projRes.results) || []).map((row) => {
         const agg = aggMap.get(row.id) || { fileCount: 0, totalBytes: 0 };
-        const results = safeJsonParse(row.results_json, []);
         return {
           id: row.id,
           name: row.name,
@@ -513,7 +658,7 @@ async function handleProjects(request, env, url) {
           updatedAt: row.updated_at,
           fileCount: agg.fileCount,
           totalBytes: agg.totalBytes,
-          resultCount: Array.isArray(results) ? results.length : 0,
+          resultCount: Number(row.result_count) || 0,
         };
       });
       return jsonResponse({ ok: true, projects }, 200);
@@ -551,7 +696,8 @@ async function handleProjects(request, env, url) {
         .bind(projectId, user.id)
         .all();
       const files = ((filesRes && filesRes.results) || []).map(encodeFileMeta);
-      return jsonResponse({ ok: true, project: encodeProject(row), files }, 200);
+      const results = await loadProjectResults(env, user.id, projectId, row.results_json);
+      return jsonResponse({ ok: true, project: encodeProject(row, true, results), files }, 200);
     }
     if (method === "PATCH") {
       const row = await env.DB.prepare("SELECT * FROM projects WHERE id = ? AND user_id = ?").bind(projectId, user.id).first();
@@ -563,19 +709,30 @@ async function handleProjects(request, env, url) {
         return jsonResponse({ error: "JSON 본문이 필요합니다." }, 400);
       }
       if (!body || typeof body !== "object") return jsonResponse({ error: "잘못된 요청입니다." }, 400);
+      let normalizedResults = null;
+      if (body.results !== undefined) {
+        if (!Array.isArray(body.results)) return jsonResponse({ error: "results는 배열이어야 합니다." }, 400);
+        normalizedResults = normalizeResultsPayload(body.results);
+        if (normalizedResults.tooLarge) return jsonResponse({ error: "응답자 1명의 결과 데이터가 너무 큽니다. (최대 1MB)" }, 413);
+      }
       const newName = body.name !== undefined ? (String(body.name || "").trim().slice(0, 100) || row.name) : row.name;
       const settingsJson = body.settings !== undefined ? JSON.stringify(body.settings) : row.settings_json;
       const questionsJson = body.questions !== undefined ? JSON.stringify(body.questions) : row.questions_json;
       const skipRulesJson = body.skipRules !== undefined ? JSON.stringify(body.skipRules) : row.skip_rules_json;
-      const resultsJson = body.results !== undefined ? JSON.stringify(body.results) : row.results_json;
+      // results 가 오면 project_results 로 동기화하고 레거시 results_json 컬럼은 NULL 로 정리한다.
+      const resultsJson = body.results !== undefined ? null : row.results_json;
       const haikuSummaryJson = body.haikuSummary !== undefined ? (body.haikuSummary == null ? null : JSON.stringify(body.haikuSummary)) : row.haiku_summary_json;
       const nowIso = new Date().toISOString();
+      if (normalizedResults) {
+        await syncProjectResultsFull(env, user.id, projectId, normalizedResults.items);
+      }
       await env.DB
         .prepare("UPDATE projects SET name = ?, settings_json = ?, questions_json = ?, skip_rules_json = ?, results_json = ?, haiku_summary_json = ?, updated_at = ? WHERE id = ? AND user_id = ?")
         .bind(newName, settingsJson, questionsJson, skipRulesJson, resultsJson, haikuSummaryJson, nowIso, projectId, user.id)
         .run();
       const updated = await env.DB.prepare("SELECT * FROM projects WHERE id = ? AND user_id = ?").bind(projectId, user.id).first();
-      return jsonResponse({ ok: true, project: encodeProject(updated) }, 200);
+      const results = await loadProjectResults(env, user.id, projectId, updated.results_json);
+      return jsonResponse({ ok: true, project: encodeProject(updated, true, results) }, 200);
     }
     if (method === "DELETE") {
       const row = await env.DB.prepare("SELECT id FROM projects WHERE id = ? AND user_id = ?").bind(projectId, user.id).first();
@@ -591,10 +748,89 @@ async function handleProjects(request, env, url) {
         }
       }
       await env.DB.batch([
+        env.DB.prepare("DELETE FROM project_results WHERE project_id = ? AND user_id = ?").bind(projectId, user.id),
         env.DB.prepare("DELETE FROM project_files WHERE project_id = ? AND user_id = ?").bind(projectId, user.id),
         env.DB.prepare("DELETE FROM projects WHERE id = ? AND user_id = ?").bind(projectId, user.id),
       ]);
       return jsonResponse({ ok: true, deletedFiles: keys.length }, 200);
+    }
+    return jsonResponse({ error: "Method Not Allowed" }, 405);
+  }
+
+  // ---- /projects/:projectId/results/:respondentId (응답자 1명 = 1행) ----
+  if (sub === "results") {
+    const respondentId = fileId;
+    if (!respondentId) return jsonResponse({ error: "응답자 ID가 필요합니다." }, 400);
+    if (respondentId.length > 200) return jsonResponse({ error: "응답자 ID가 너무 깁니다." }, 400);
+    const projRow = await env.DB.prepare("SELECT id, results_json FROM projects WHERE id = ? AND user_id = ?").bind(projectId, user.id).first();
+    if (!projRow) return jsonResponse({ error: "프로젝트를 찾을 수 없습니다." }, 404);
+
+    if (method === "PUT") {
+      let body;
+      try {
+        body = await request.json();
+      } catch (e) {
+        return jsonResponse({ error: "JSON 본문이 필요합니다." }, 400);
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) return jsonResponse({ error: "잘못된 요청입니다." }, 400);
+      const rawData = body.data !== undefined ? body.data : body.result;
+      if (!rawData || typeof rawData !== "object" || Array.isArray(rawData)) {
+        return jsonResponse({ error: "응답자 결과(data)가 필요합니다." }, 400);
+      }
+      if (rawData.respondentId != null && String(rawData.respondentId) !== respondentId) {
+        return jsonResponse({ error: "URL의 응답자 ID와 본문의 respondentId가 다릅니다." }, 400);
+      }
+      const data = rawData.respondentId === respondentId ? rawData : { ...rawData, respondentId };
+      const dataJson = JSON.stringify(data);
+      if (dataJson.length > MAX_RESULT_JSON_CHARS) {
+        return jsonResponse({ error: "응답자 1명의 결과 데이터가 너무 큽니다. (최대 1MB)" }, 413);
+      }
+      // 레거시 results_json 이 남아 있으면 먼저 응답자별 행으로 옮겨 데이터 유실을 막는다.
+      if (projRow.results_json != null && projRow.results_json !== "") {
+        await migrateLegacyResultsToRows(env, user.id, projectId, projRow.results_json);
+      }
+      let rowIndex = null;
+      if (body.rowIndex !== undefined && body.rowIndex !== null && body.rowIndex !== "") {
+        const n = Number(body.rowIndex);
+        if (Number.isFinite(n) && n >= 0) rowIndex = Math.floor(n);
+      }
+      if (rowIndex === null) {
+        const existingRow = await env.DB
+          .prepare("SELECT row_index FROM project_results WHERE project_id = ? AND user_id = ? AND respondent_id = ?")
+          .bind(projectId, user.id, respondentId)
+          .first();
+        if (existingRow && existingRow.row_index != null) {
+          rowIndex = Number(existingRow.row_index) || 0;
+        } else {
+          const maxRow = await env.DB
+            .prepare("SELECT COALESCE(MAX(row_index), -1) AS max_row FROM project_results WHERE project_id = ? AND user_id = ?")
+            .bind(projectId, user.id)
+            .first();
+          rowIndex = (Number(maxRow && maxRow.max_row) || -1) + 1;
+        }
+      }
+      const nowIso = new Date().toISOString();
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO project_results (project_id, user_id, respondent_id, row_index, data_json, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(project_id, respondent_id) DO UPDATE SET user_id = excluded.user_id, row_index = excluded.row_index, data_json = excluded.data_json, updated_at = excluded.updated_at")
+          .bind(projectId, user.id, respondentId, rowIndex, dataJson, nowIso),
+        env.DB.prepare("UPDATE projects SET updated_at = ? WHERE id = ? AND user_id = ?").bind(nowIso, projectId, user.id),
+      ]);
+      return jsonResponse({ ok: true, respondentId, rowIndex, updatedAt: nowIso, result: data }, 200);
+    }
+
+    if (method === "DELETE") {
+      if (projRow.results_json != null && projRow.results_json !== "") {
+        await migrateLegacyResultsToRows(env, user.id, projectId, projRow.results_json);
+      }
+      const delRes = await env.DB
+        .prepare("DELETE FROM project_results WHERE project_id = ? AND user_id = ? AND respondent_id = ?")
+        .bind(projectId, user.id, respondentId)
+        .run();
+      const changes = delRes && delRes.meta ? Number(delRes.meta.changes) || 0 : 0;
+      if (!changes) return jsonResponse({ error: "응답자를 찾을 수 없습니다." }, 404);
+      const nowIso = new Date().toISOString();
+      await env.DB.prepare("UPDATE projects SET updated_at = ? WHERE id = ? AND user_id = ?").bind(nowIso, projectId, user.id).run();
+      return jsonResponse({ ok: true, deleted: changes, respondentId }, 200);
     }
     return jsonResponse({ error: "Method Not Allowed" }, 405);
   }

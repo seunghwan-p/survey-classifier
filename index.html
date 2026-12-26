@@ -734,16 +734,21 @@
           <!-- Memo -->
           <div class="pt-3 border-t border-slate-100">
             <label class="block text-xs font-semibold text-slate-700 mb-1.5">검수자 메모</label>
-            <textarea id="reviewMemoInput" rows="2" placeholder="예: 3페이지 주관식에 '주차 공간 확대 요청' 기재됨" class="w-full px-3 py-2 text-xs sm:text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600"></textarea>
+            <textarea id="reviewMemoInput" rows="2" oninput="onReviewMemoInput()" placeholder="예: 3페이지 주관식에 '주차 공간 확대 요청' 기재됨" class="w-full px-3 py-2 text-xs sm:text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600"></textarea>
           </div>
         </div>
       </div>
 
       <!-- Footer -->
       <div class="px-5 py-3 border-t border-slate-200/80 bg-slate-50/70 flex items-center justify-between gap-3 shrink-0">
-        <button onclick="saveReview(false)" class="px-4 py-2 text-xs sm:text-sm font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 transition-colors">
-          저장 후 닫기
-        </button>
+        <div class="flex items-center gap-2">
+          <button onclick="deleteReviewRespondent()" title="이 응답자의 분류 결과만 삭제합니다" class="px-3 py-2 text-xs sm:text-sm font-semibold text-rose-600 bg-white border border-rose-200 rounded-xl hover:bg-rose-50 transition-colors">
+            응답자 삭제
+          </button>
+          <button onclick="saveReview(false)" class="px-4 py-2 text-xs sm:text-sm font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 transition-colors">
+            저장 후 닫기
+          </button>
+        </div>
         <button onclick="saveReview(true)" class="inline-flex items-center gap-1.5 px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-slate-900 rounded-xl hover:bg-slate-800 transition-colors shadow-sm">
           <span>저장 후 다음 검수 건으로</span>
           <i data-lucide="arrow-right" class="w-4 h-4"></i>
@@ -2505,6 +2510,7 @@
       renderDashboard();
       await clearPersistedFiles();
       await clearPersistedState();
+      if (typeof scMarkResultsFullSync === 'function') scMarkResultsFullSync();
       await saveMetaToLocal();
       if (serverFileIds.length && typeof scDeleteServerFiles === 'function') await scDeleteServerFiles(serverFileIds);
       showToast('업로드 파일과 분류 결과가 초기화되었습니다.', 'info');
@@ -3415,6 +3421,7 @@
 
       summary.estimatedUsd = (summary.inputTokens * 0.10 + summary.outputTokens * 0.50) / 1e6;
       state.haikuSummary = summary;
+      if (typeof scMarkResultsFullSync === 'function') scMarkResultsFullSync();
       await saveMetaToLocal();
       renderDashboard();
       if (touchedOpenReview && state.reviewIndex >= 0 && state.results[state.reviewIndex] === openReviewR) {
@@ -3848,6 +3855,7 @@
           };
           completedGroups++;
           state.results = mergeResultsForState();
+          if (typeof scMarkResultsFullSync === 'function') scMarkResultsFullSync();
           saveMetaToLocal();
         };
 
@@ -4029,6 +4037,7 @@
             status: finalStatus,
             memo: '',
           });
+          if (typeof scMarkResultsFullSync === 'function') scMarkResultsFullSync();
           saveMetaToLocal();
         }
       }
@@ -4423,6 +4432,7 @@
       state.results = [];
       state.filter = 'all';
       renderDashboard();
+      if (typeof scMarkResultsFullSync === 'function') scMarkResultsFullSync();
       saveMetaToLocal();
       showToast('결과가 초기화되었습니다.');
     }
@@ -5097,6 +5107,7 @@
         r.answers[q.id] = updated;
         recomputeRespondentStatus(r);
         saveMetaToLocal();
+        if (typeof scQueueResultPut === 'function') scQueueResultPut(r);
         renderDashboard();
         if (state.reviewIndex >= 0 && state.results[state.reviewIndex] === r) {
           updateReviewStatusBadgeUI();
@@ -5298,6 +5309,7 @@
             if (!r.answers[q.id]) r.answers[q.id] = { value: val, confidence: 1 };
             else r.answers[q.id].value = val;
             renderChips();
+            if (typeof scQueueResultPut === 'function') scQueueResultPut(r);
           };
 
           const renderChips = () => {
@@ -5376,6 +5388,7 @@
           inputEl.oninput = (e) => {
             if (!r.answers[q.id]) r.answers[q.id] = { value: e.target.value, confidence: 1 };
             else r.answers[q.id].value = e.target.value;
+            if (typeof scQueueResultPut === 'function') scQueueResultPut(r);
           };
           const box = document.getElementById(`reviewQDD_${q.id}`);
           box.innerHTML = '';
@@ -5394,6 +5407,7 @@
             const v = ta.value.trim() || '없음';
             if (!r.answers[q.id]) r.answers[q.id] = { value: v, confidence: 1 };
             else r.answers[q.id].value = v;
+            if (typeof scQueueResultPut === 'function') scQueueResultPut(r);
           });
           const quickRow = document.createElement('div');
           quickRow.className = 'flex items-center gap-1.5';
@@ -5406,6 +5420,7 @@
               ta.value = label;
               if (!r.answers[q.id]) r.answers[q.id] = { value: label, confidence: 1 };
               else r.answers[q.id].value = label;
+              if (typeof scQueueResultPut === 'function') scQueueResultPut(r);
             });
             quickRow.appendChild(qBtn);
           });
@@ -5426,6 +5441,7 @@
           onChange: (val) => {
             if (!r.answers[q.id]) r.answers[q.id] = { value: val, confidence: 1 };
             else r.answers[q.id].value = val;
+            if (typeof scQueueResultPut === 'function') scQueueResultPut(r);
           },
         });
       });
@@ -5450,6 +5466,7 @@
       commitCurrentReviewInputs();
       r.status = r.missingPages.length > 0 ? '페이지 누락' : '완료';
       saveMetaToLocal();
+      if (typeof scQueueResultPut === 'function') scQueueResultPut(r, { immediate: true });
       renderDashboard();
       showToast(`응답자 ${r.respondentId} 검수 내용이 저장되었습니다.`, 'success');
 
@@ -5461,6 +5478,36 @@
       } else {
         closeReviewPanel();
       }
+    }
+
+    function onReviewMemoInput() {
+      const r = state.results[state.reviewIndex];
+      if (!r) return;
+      const memoEl = document.getElementById('reviewMemoInput');
+      r.memo = memoEl ? memoEl.value : (r.memo || '');
+      if (typeof scQueueResultPut === 'function') scQueueResultPut(r);
+    }
+
+    // 응답자 1명 삭제: 로컬 state.results에서 빼고 DELETE /projects/:projectId/results/:respondentId 로 서버 행도 지운다.
+    function deleteReviewRespondent() {
+      const r = state.results[state.reviewIndex];
+      if (!r) return;
+      const rid = r.respondentId;
+      openConfirmModal(
+        '응답자 삭제',
+        `응답자 ${rid}의 분류 결과를 삭제합니다.\n스캔 이미지는 유지되며, 이 작업은 되돌릴 수 없습니다.`,
+        '삭제',
+        () => {
+          state.results = (state.results || []).filter(item => item && String(item.respondentId) !== String(rid));
+          if (typeof scDeleteResultOnServer === 'function') scDeleteResultOnServer(rid);
+          saveMetaToLocal();
+          renderDashboard();
+          showToast(`응답자 ${rid} 결과가 삭제되었습니다.`, 'info');
+          const nextIdx = state.results.findIndex(item => item && item.status !== '완료');
+          if (nextIdx !== -1) openReviewPanel(nextIdx);
+          else closeReviewPanel();
+        }
+      );
     }
 
     function closeReviewPanel() {
@@ -5881,6 +5928,14 @@
     let scApplyingProject = false;
     let scProjectSaveTimer = null;
     let scProjectSavePending = false;
+    // 응답자 1명 = 1행(project_results) 저장 상태: 검수 수정은 응답자별 PUT/DELETE, 대량 작업만 PATCH 전체 동기화
+    const SC_RESULT_PUT_DEBOUNCE_MS = 900;
+    const scResultPutTimers = new Map();   // respondentId -> timeout id (디바운스)
+    const scResultPutPending = new Map();  // respondentId -> 최신 응답자 결과(보낼 대기/재시도)
+    const scResultPutInFlight = new Set(); // respondentId -> PUT 진행 중
+    const scResultDeletesPending = new Set(); // respondentId -> DELETE 대기
+    let scResultsFullSyncPending = false;  // 대량 작업: 다음 PATCH에 results 배열 전체 포함
+    let scResultSyncFailToastAt = 0;
     let scActiveUploadCount = 0; // 진행 중인 R2 업로드 작업 수(중첩 포함)
     const scPreviewCache = new Map(); // key: projectId:fileId -> objectURL (LRU 64)
 
@@ -5989,8 +6044,8 @@
       return s;
     }
 
-    function scCompactResults() {
-      return (state.results || []).map(r => ({
+    function scCompactResult(r) {
+      return {
         respondentId: r.respondentId,
         pageCount: r.pageCount,
         expectedPages: r.expectedPages,
@@ -5998,17 +6053,167 @@
         answers: r.answers,
         status: r.status,
         memo: r.memo || '',
-      }));
+      };
+    }
+
+    function scCompactResults() {
+      return (state.results || []).map(scCompactResult);
+    }
+
+    function scNotifyResultSyncFailure() {
+      const now = Date.now();
+      if (now - scResultSyncFailToastAt < 15000) return;
+      scResultSyncFailToastAt = now;
+      showToast('응답자 저장에 실패했습니다. (로컬에는 저장됨)', 'warning');
+    }
+
+    function scResultRowIndex(rid) {
+      const idx = (state.results || []).findIndex(x => x && String(x.respondentId) === String(rid));
+      return idx >= 0 ? idx : 0;
+    }
+
+    // 개별 응답자 PUT/DELETE 대기 상태를 비운다(전체 동기화로 대체되거나 프로젝트를 옮길 때).
+    function scResetResultSyncState() {
+      scResultPutTimers.forEach(t => clearTimeout(t));
+      scResultPutTimers.clear();
+      scResultPutPending.clear();
+      scResultDeletesPending.clear();
+      scResultsFullSyncPending = false;
+    }
+
+    // 대량 작업(분류 완료·재그룹핑·초기 가져오기·결과 초기화 등)은 기존 PATCH 전체 동기화 경로를 쓴다.
+    function scMarkResultsFullSync() {
+      scResultsFullSyncPending = true;
+      scResultPutTimers.forEach(t => clearTimeout(t));
+      scResultPutTimers.clear();
+      scResultPutPending.clear();
+      scResultDeletesPending.clear();
+    }
+
+    async function scSendResultPut(pid, rid, data, rowIndex) {
+      return await fetch(`${scApiBase()}/projects/${encodeURIComponent(pid)}/results/${encodeURIComponent(rid)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...scBuildAuthHeaders(scApiBase()) },
+        body: JSON.stringify({ data, rowIndex }),
+      });
+    }
+
+    async function scFlushResultPut(rid) {
+      const key = String(rid);
+      if (!scResultPutPending.has(key)) return true;
+      if (!scAuthToken || !scActiveProjectId || scApplyingProject) return false;
+      if (scResultPutInFlight.has(key)) return false;
+      const data = scResultPutPending.get(key);
+      scResultPutPending.delete(key);
+      const pid = scActiveProjectId;
+      scResultPutInFlight.add(key);
+      try {
+        const res = await scSendResultPut(pid, key, data, scResultRowIndex(key));
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const item = (scProjects || []).find(p => p.id === pid);
+        if (item) item.updatedAt = new Date().toISOString();
+        return true;
+      } catch (e) {
+        if (!scResultPutPending.has(key)) scResultPutPending.set(key, data);
+        scNotifyResultSyncFailure();
+        return false;
+      } finally {
+        scResultPutInFlight.delete(key);
+        if (scResultPutPending.has(key) && scAuthToken && scActiveProjectId === pid && !scApplyingProject && !scResultPutTimers.has(key)) {
+          const timer = setTimeout(() => { scResultPutTimers.delete(key); scFlushResultPut(key); }, 400);
+          scResultPutTimers.set(key, timer);
+        }
+      }
+    }
+
+    // 응답자 1명 수정 -> 그 응답자만 디바운스 후 PUT (전체 results PATCH 금지)
+    function scQueueResultPut(r, opts) {
+      if (!r || r.respondentId === undefined || r.respondentId === null) return;
+      if (!scAuthToken || !scActiveProjectId || scApplyingProject) return;
+      const key = String(r.respondentId);
+      if (!key) return;
+      scResultDeletesPending.delete(key);
+      scResultPutPending.set(key, scCompactResult(r));
+      const prev = scResultPutTimers.get(key);
+      if (prev) clearTimeout(prev);
+      if (opts && opts.immediate) {
+        scResultPutTimers.delete(key);
+        scFlushResultPut(key);
+        return;
+      }
+      const timer = setTimeout(() => {
+        scResultPutTimers.delete(key);
+        scFlushResultPut(key);
+      }, SC_RESULT_PUT_DEBOUNCE_MS);
+      scResultPutTimers.set(key, timer);
+    }
+
+    async function scFlushResultPuts() {
+      const keys = new Set([...scResultPutPending.keys(), ...scResultPutTimers.keys()]);
+      keys.forEach(k => {
+        const t = scResultPutTimers.get(k);
+        if (t) clearTimeout(t);
+        scResultPutTimers.delete(k);
+      });
+      for (const k of keys) {
+        if (scResultPutInFlight.has(k)) continue;
+        await scFlushResultPut(k);
+      }
+    }
+
+    async function scSendResultDelete(pid, rid) {
+      return await fetch(`${scApiBase()}/projects/${encodeURIComponent(pid)}/results/${encodeURIComponent(rid)}`, {
+        method: 'DELETE',
+        headers: scBuildAuthHeaders(scApiBase()),
+      });
+    }
+
+    async function scFlushResultDelete(rid) {
+      const key = String(rid);
+      if (!scAuthToken || !scActiveProjectId || scApplyingProject) return false;
+      const pid = scActiveProjectId;
+      try {
+        const res = await scSendResultDelete(pid, key);
+        if (!res.ok && res.status !== 404) throw new Error('HTTP ' + res.status);
+        scResultDeletesPending.delete(key);
+        const item = (scProjects || []).find(p => p.id === pid);
+        if (item) item.updatedAt = new Date().toISOString();
+        return true;
+      } catch (e) {
+        scNotifyResultSyncFailure();
+        return false;
+      }
+    }
+
+    // 응답자 1명 삭제 -> DELETE /projects/:projectId/results/:respondentId
+    function scDeleteResultOnServer(rid) {
+      if (rid === undefined || rid === null) return;
+      const key = String(rid);
+      if (!key) return;
+      const t = scResultPutTimers.get(key);
+      if (t) clearTimeout(t);
+      scResultPutTimers.delete(key);
+      scResultPutPending.delete(key);
+      if (!scAuthToken || !scActiveProjectId || scApplyingProject) return;
+      scResultDeletesPending.add(key);
+      scFlushResultDelete(key);
+    }
+
+    async function scFlushResultDeletes() {
+      const keys = Array.from(scResultDeletesPending);
+      for (const k of keys) await scFlushResultDelete(k);
     }
 
     function scBuildProjectPatch() {
-      return {
+      const patch = {
         settings: scSanitizedSettings(),
         questions: state.questions,
         skipRules: state.skipRules || [],
-        results: scCompactResults(),
         haikuSummary: state.haikuSummary || null,
       };
+      // 검수 수정은 응답자별 PUT으로만 저장한다. 전체 PATCH에 results를 싣는 것은 대량 작업뿐.
+      if (scResultsFullSyncPending) patch.results = scCompactResults();
+      return patch;
     }
 
     function scScheduleProjectSave() {
@@ -6027,9 +6232,10 @@
         scProjectSaveTimer = null;
       }
       if (!scAuthToken || !scActiveProjectId) return;
-      if (!scProjectSavePending) return;
+      if (!scProjectSavePending && !scResultsFullSyncPending) return;
       scProjectSavePending = false;
       const pid = scActiveProjectId;
+      const includeResults = scResultsFullSyncPending;
       try {
         const res = await fetch(`${scApiBase()}/projects/${encodeURIComponent(pid)}`, {
           method: 'PATCH',
@@ -6037,6 +6243,7 @@
           body: JSON.stringify(scBuildProjectPatch()),
         });
         if (!res.ok) throw new Error('HTTP ' + res.status);
+        if (includeResults && scActiveProjectId === pid) scResultsFullSyncPending = false;
         const item = (scProjects || []).find(p => p.id === pid);
         if (item) item.updatedAt = new Date().toISOString();
       } catch (e) {
@@ -6045,18 +6252,49 @@
       }
     }
 
-    // 페이지 이탈 시 남은 자동 저장을 keepalive로 흘려보낸다.
+    // 페이지 이탈 시 남은 자동 저장(전체 PATCH·응답자별 PUT/DELETE)을 keepalive로 흘려보낸다.
     function scFlushProjectSaveOnUnload() {
-      if (!scAuthToken || !scActiveProjectId || !scProjectSavePending) return;
-      scProjectSavePending = false;
-      try {
-        fetch(`${scApiBase()}/projects/${encodeURIComponent(scActiveProjectId)}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', ...scBuildAuthHeaders(scApiBase()) },
-          body: JSON.stringify(scBuildProjectPatch()),
-          keepalive: true,
-        }).catch(() => {});
-      } catch (e) {}
+      if (!scAuthToken || !scActiveProjectId) return;
+      const pid = scActiveProjectId;
+      if (scResultsFullSyncPending || scProjectSavePending) {
+        let patchBody = null;
+        try { patchBody = JSON.stringify(scBuildProjectPatch()); } catch (e) { patchBody = null; }
+        scProjectSavePending = false;
+        scResultsFullSyncPending = false;
+        if (patchBody) {
+          try {
+            fetch(`${scApiBase()}/projects/${encodeURIComponent(pid)}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json', ...scBuildAuthHeaders(scApiBase()) },
+              body: patchBody,
+              keepalive: true,
+            }).catch(() => {});
+          } catch (e) {}
+        }
+      }
+      scResultPutTimers.forEach(t => clearTimeout(t));
+      scResultPutTimers.clear();
+      for (const [rid, data] of scResultPutPending.entries()) {
+        try {
+          fetch(`${scApiBase()}/projects/${encodeURIComponent(pid)}/results/${encodeURIComponent(rid)}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', ...scBuildAuthHeaders(scApiBase()) },
+            body: JSON.stringify({ data, rowIndex: scResultRowIndex(rid) }),
+            keepalive: true,
+          }).catch(() => {});
+        } catch (e) {}
+      }
+      scResultPutPending.clear();
+      for (const rid of scResultDeletesPending) {
+        try {
+          fetch(`${scApiBase()}/projects/${encodeURIComponent(pid)}/results/${encodeURIComponent(rid)}`, {
+            method: 'DELETE',
+            headers: scBuildAuthHeaders(scApiBase()),
+            keepalive: true,
+          }).catch(() => {});
+        } catch (e) {}
+      }
+      scResultDeletesPending.clear();
     }
     if (typeof window !== 'undefined' && window.addEventListener) {
       window.addEventListener('pagehide', () => {
@@ -6310,6 +6548,7 @@
     function scApplyProjectData(data) {
       const p = data.project || {};
       scApplyingProject = true;
+      scResetResultSyncState();
       try {
         const srvSettingsRaw = Object.assign({}, p.settings || {});
         const srvTotalPages = typeof srvSettingsRaw.totalPages === 'number' ? srvSettingsRaw.totalPages : null;
@@ -6384,8 +6623,14 @@
 
     async function scSelectProject(pid, opts = {}) {
       if (!pid) return;
-      if (!opts.skipFlush && scActiveProjectId && scActiveProjectId !== pid) {
-        await scFlushProjectSave();
+      if (scActiveProjectId && scActiveProjectId !== pid) {
+        if (!opts.skipFlush) {
+          await scFlushProjectSave();
+          await scFlushResultPuts();
+          await scFlushResultDeletes();
+        } else {
+          scResetResultSyncState();
+        }
       }
       scActiveProjectId = pid;
       try { localStorage.setItem(ACTIVE_PROJECT_KEY, pid); } catch (e) {}
@@ -6430,6 +6675,7 @@
           if (adoptTargets.length) scShowR2UploadBanner(0, adoptTargets.length, 0);
           await scUploadFilesToProject(state.files || []);
           scHideR2UploadBanner();
+          if (typeof scMarkResultsFullSync === 'function') scMarkResultsFullSync();
           scProjectSavePending = true;
           await scFlushProjectSave();
           await scSelectProject(project.id, { skipFlush: true });
@@ -6495,6 +6741,7 @@
             if (!res.ok) throw new Error('HTTP ' + res.status);
             scProjects = scProjects.filter(x => x.id !== p.id);
             scActiveProjectId = '';
+            scResetResultSyncState();
             showToast('프로젝트가 삭제되었습니다.', 'info');
             if (scProjects.length) {
               await scSelectProject(scProjects[0].id, { skipFlush: true });
@@ -6743,6 +6990,8 @@
 
     async function logoutAccount() {
       try { await scFlushProjectSave(); } catch (e) {}
+      try { await scFlushResultPuts(); } catch (e) {}
+      try { await scFlushResultDeletes(); } catch (e) {}
       try {
         if (scAuthToken) {
           await fetch(`${scAuthBase()}/auth/logout`, { method: 'POST', headers: { 'Authorization': `Bearer ${scAuthToken}` } });
@@ -6751,6 +7000,7 @@
       scClearAuthStorage();
       scProjects = [];
       scActiveProjectId = '';
+      scResetResultSyncState();
       try { localStorage.removeItem(ACTIVE_PROJECT_KEY); } catch (e) {}
       scPreviewCache.forEach(u => { try { URL.revokeObjectURL(u); } catch (e) {} });
       scPreviewCache.clear();
