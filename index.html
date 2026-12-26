@@ -1949,7 +1949,10 @@
             const page = await pdfDoc.getPage(p);
             const rawVp = page.getViewport({ scale: 1 });
             const maxDim = Math.max(rawVp.width, rawVp.height);
-            const scale = Math.min(2.5, 1568 / maxDim);
+            // 전처리 C(자동 여백 크롭)로 잘라 쓸 수 있도록 고해상도로 렌더한다.
+            // 최대 2.5배, 단 최대변 PDF_RENDER_MAX_DIM(2600px) 상한으로 메모리 폭주를 막는다.
+            // 실제 1568px 리사이즈·여백 크롭·대비 보정은 prepareImageForApi에서 수행한다.
+            const scale = Math.min(PDF_RENDER_MAX_SCALE, PDF_RENDER_MAX_DIM / maxDim);
             const vp = page.getViewport({ scale });
 
             const canvas = document.createElement('canvas');
@@ -2440,6 +2443,105 @@
     // 1,000명 배치에서도 메모리가 무한히 늘지 않도록 최근 64개까지만 보관한다(LRU).
     const API_IMAGE_CACHE_MAX = 64;
     const apiImageCache = new Map();
+
+    // ---- 전처리 C: 자동 여백 크롭 + 약한 대비 보정 ----
+    // work/preproc_ab/preprocess.py와 동일 파라미터: 잉크(luminance<160) 행/열 프로파일 >=0.5%,
+    // 최종 1568px 기준 안전 패딩 20px, 레벨/감마 보정(black 20→0, white 238→255, gamma 1.15, 이진화 아님).
+    const PREPROC_PAD_FINAL_1568 = 20;   // 최종 1568px 스케일 기준 안전 패딩(px)
+    const PREPROC_PAD_REF_DIM = 1568;
+    const PREPROC_INK_THR = 160;        // 잉크 판정: luminance < 160
+    const PREPROC_PROFILE_FRAC = 0.005; // 행/열 잉크 비율 임계(0.5%)
+    const PREPROC_MIN_BBOX_FRAC = 0.25; // bbox 폭·높이·면적 안전 하한(원본 대비)
+    const PREPROC_CONTRAST_BLACK = 20;
+    const PREPROC_CONTRAST_WHITE = 238;
+    const PREPROC_CONTRAST_GAMMA = 1.15;
+    const PREPROC_WORK_MAX_DIM = 2600;  // 작업 캔버스(회전·bbox 스캔) 최대변 상한(메모리 보호)
+    const PDF_RENDER_MAX_SCALE = 2.5;   // PDF 페이지 렌더 배율 상한
+    const PDF_RENDER_MAX_DIM = 2600;    // PDF 페이지 렌더 최대변 상한(px)
+    let preprocContrastLut = null;
+
+    // 256-entry LUT: black 20 → 0, white 238 → 255, gamma 1.15 (RGB 각 채널 동일 적용, 알파 유지)
+    function getPreprocContrastLut() {
+      if (preprocContrastLut) return preprocContrastLut;
+      const lut = new Uint8Array(256);
+      const span = PREPROC_CONTRAST_WHITE - PREPROC_CONTRAST_BLACK;
+      for (let v = 0; v < 256; v++) {
+        let x = span > 0 ? (v - PREPROC_CONTRAST_BLACK) / span : (v >= PREPROC_CONTRAST_WHITE ? 1 : 0);
+        x = Math.max(0, Math.min(1, x));
+        lut[v] = Math.min(255, Math.max(0, Math.round(Math.pow(x, PREPROC_CONTRAST_GAMMA) * 255)));
+      }
+      preprocContrastLut = lut;
+      return lut;
+    }
+
+    // ImageData(RGBA)에 LUT 적용. RGB만 바꾸고 알파는 그대로 둔다.
+    function applyPreprocContrast(imageData) {
+      const data = imageData.data;
+      const lut = getPreprocContrastLut();
+      for (let i = 0; i < data.length; i += 4) {
+        data[i] = lut[data[i]];
+        data[i + 1] = lut[data[i + 1]];
+        data[i + 2] = lut[data[i + 2]];
+      }
+      return imageData;
+    }
+
+    // 잉크(luminance < 160) 행/열 프로파일에서 본문 bbox를 찾는다.
+    // 각 행/열의 잉크 픽셀이 0.5%(최소 10px) 이상일 때만 본문으로 인정 → 테두리 먼지·작은 점 무시.
+    // 본문이 없으면(백지 등) null.
+    function findPreprocInkBBox(data, w, h) {
+      const rowCounts = new Uint32Array(h);
+      const colCounts = new Uint32Array(w);
+      for (let y = 0; y < h; y++) {
+        let idx = y * w * 4;
+        let rc = 0;
+        for (let x = 0; x < w; x++, idx += 4) {
+          const lum = Math.round((data[idx] * 299 + data[idx + 1] * 587 + data[idx + 2] * 114) / 1000);
+          if (lum < PREPROC_INK_THR) { rc++; colCounts[x]++; }
+        }
+        rowCounts[y] = rc;
+      }
+      const rthr = Math.max(10, Math.floor(w * PREPROC_PROFILE_FRAC));
+      const cthr = Math.max(10, Math.floor(h * PREPROC_PROFILE_FRAC));
+      let top = -1, bottom = -1;
+      for (let y = 0; y < h; y++) {
+        if (rowCounts[y] >= rthr) { if (top < 0) top = y; bottom = y; }
+      }
+      let left = -1, right = -1;
+      for (let x = 0; x < w; x++) {
+        if (colCounts[x] >= cthr) { if (left < 0) left = x; right = x; }
+      }
+      if (top < 0 || left < 0) return null;
+      return { left, top, right, bottom };
+    }
+
+    // bbox → 안전 패딩을 더한 크롭 박스. 안전장치(폭·높이·면적 < 25%)에 걸리면 null(크롭 건너뜀).
+    function computePreprocCropBox(bbox, w, h, maxDim) {
+      if (!bbox) return null;
+      const bw = bbox.right - bbox.left + 1;
+      const bh = bbox.bottom - bbox.top + 1;
+      if (bw <= 0 || bh <= 0) return null;
+      if (bw < w * PREPROC_MIN_BBOX_FRAC || bh < h * PREPROC_MIN_BBOX_FRAC) return null;
+      if ((bw * bh) < (w * h) * PREPROC_MIN_BBOX_FRAC) return null;
+      // 최종 maxDim 기준 패딩(1568px일 때 20px) → 원본 픽셀 환산. preprocess.py의 pad_hr = round(pad_final / s_final)와 동일.
+      const padFinal = PREPROC_PAD_FINAL_1568 * (maxDim / PREPROC_PAD_REF_DIM);
+      const sFinal = maxDim / Math.max(bw, bh);
+      const padSrc = Math.round(padFinal / sFinal);
+      const x0 = Math.max(0, bbox.left - padSrc);
+      const y0 = Math.max(0, bbox.top - padSrc);
+      const x1 = Math.min(w, bbox.right + padSrc + 1);
+      const y1 = Math.min(h, bbox.bottom + padSrc + 1);
+      return { x: x0, y: y0, w: x1 - x0, h: y1 - y0, padSrc };
+    }
+
+    // 크롭 결과를 최대변 maxDim 이하로 다운스케일(작은 원본은 확대하지 않음).
+    function computePreprocOutputSize(cropW, cropH, maxDim) {
+      const longest = Math.max(cropW, cropH);
+      if (longest <= maxDim) return { w: cropW, h: cropH };
+      if (cropW >= cropH) return { w: maxDim, h: Math.max(1, Math.round(cropH * (maxDim / cropW))) };
+      return { w: Math.max(1, Math.round(cropW * (maxDim / cropH))), h: maxDim };
+    }
+
     function buildApiImageCacheKey(dataUrl, maxDim, normRot) {
       const s = String(dataUrl || '');
       const head = s.slice(0, 32);
@@ -2456,6 +2558,9 @@
         apiImageCache.set(cacheKey, hit);
         return Promise.resolve({ format: hit.format, base64Data: hit.base64Data });
       }
+      const canUseCanvasPixels = (typeof CanvasRenderingContext2D !== 'undefined')
+        && !!CanvasRenderingContext2D.prototype
+        && typeof CanvasRenderingContext2D.prototype.getImageData === 'function';
       return new Promise((resolve) => {
         const store = (result) => {
           if (apiImageCache.has(cacheKey)) apiImageCache.delete(cacheKey);
@@ -2466,17 +2571,15 @@
           }
           resolve({ format: result.format, base64Data: result.base64Data });
         };
-        const img = new Image();
-        img.onload = () => {
-          const w = img.naturalWidth || img.width;
-          const h = img.naturalHeight || img.height;
-          if (normRot === 0 && w <= maxDim && h <= maxDim) {
-            const mimeMatch = dataUrl.match(/^data:image\/(png|jpe?g);base64,/i);
-            const format = mimeMatch ? (mimeMatch[1].toLowerCase() === 'jpg' ? 'jpeg' : mimeMatch[1].toLowerCase()) : 'png';
-            const base64Data = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
-            store({ format, base64Data });
-            return;
-          }
+        const storeOriginalDataUrl = () => {
+          const mimeMatch = dataUrl.match(/^data:image\/(png|jpe?g);base64,/i);
+          const format = mimeMatch ? (mimeMatch[1].toLowerCase() === 'jpg' ? 'jpeg' : mimeMatch[1].toLowerCase()) : 'png';
+          const base64Data = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+          store({ format, base64Data });
+        };
+        // 레거시 경로: Canvas 픽셀 API를 쓸 수 없는 환경에서의 기존 회전·리사이즈 동작 그대로.
+        const legacyConvert = (img, w, h) => {
+          if (normRot === 0 && w <= maxDim && h <= maxDim) { storeOriginalDataUrl(); return; }
           const scale = (w <= maxDim && h <= maxDim) ? 1 : Math.min(1.5, maxDim / Math.max(w, h));
           const nw = Math.min(maxDim, Math.floor(w * scale));
           const nh = Math.min(maxDim, Math.floor(h * scale));
@@ -2498,12 +2601,63 @@
           const resizedUrl = canvas.toDataURL('image/jpeg', 0.90);
           store({ format: 'jpeg', base64Data: resizedUrl.split(',')[1] });
         };
-        img.onerror = () => {
-          const mimeMatch = dataUrl.match(/^data:image\/(png|jpe?g);base64,/i);
-          const format = mimeMatch ? (mimeMatch[1].toLowerCase() === 'jpg' ? 'jpeg' : mimeMatch[1].toLowerCase()) : 'png';
-          const base64Data = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
-          store({ format, base64Data });
+        const img = new Image();
+        img.onload = () => {
+          const w = img.naturalWidth || img.width;
+          const h = img.naturalHeight || img.height;
+          if (!canUseCanvasPixels) { legacyConvert(img, w, h); return; }
+          try {
+            // 1) 회전(file.rotation)을 적용한 작업 캔버스 — 최대변 PREPROC_WORK_MAX_DIM 상한.
+            const workScale = Math.min(1, PREPROC_WORK_MAX_DIM / Math.max(w, h));
+            const ww = Math.max(1, Math.round(w * workScale));
+            const wh = Math.max(1, Math.round(h * workScale));
+            const swap = normRot === 90 || normRot === 270;
+            const sw = swap ? wh : ww;
+            const sh = swap ? ww : wh;
+            const srcCanvas = document.createElement('canvas');
+            srcCanvas.width = sw;
+            srcCanvas.height = sh;
+            const srcCtx = srcCanvas.getContext('2d', { willReadFrequently: true });
+            srcCtx.fillStyle = '#ffffff';
+            srcCtx.fillRect(0, 0, sw, sh);
+            if (normRot === 0) {
+              srcCtx.drawImage(img, 0, 0, w, h, 0, 0, ww, wh);
+            } else {
+              const rad = (normRot * Math.PI) / 180;
+              srcCtx.translate(sw / 2, sh / 2);
+              srcCtx.rotate(rad);
+              srcCtx.drawImage(img, 0, 0, w, h, -ww / 2, -wh / 2, ww, wh);
+            }
+            const srcData = srcCtx.getImageData(0, 0, sw, sh);
+            // 2) 자동 여백 크롭: 잉크 행/열 프로파일 bbox + 안전 패딩. 백지·소면적이면 원본 전체(폴백).
+            const inkBox = findPreprocInkBBox(srcData.data, sw, sh);
+            const cropBox = computePreprocCropBox(inkBox, sw, sh, maxDim);
+            const cropX = cropBox ? cropBox.x : 0;
+            const cropY = cropBox ? cropBox.y : 0;
+            const cropW = cropBox ? cropBox.w : sw;
+            const cropH = cropBox ? cropBox.h : sh;
+            // 3) 크롭 → 최대변 maxDim 이하로 다운스케일.
+            const outSize = computePreprocOutputSize(cropW, cropH, maxDim);
+            const outCanvas = document.createElement('canvas');
+            outCanvas.width = outSize.w;
+            outCanvas.height = outSize.h;
+            const outCtx = outCanvas.getContext('2d', { willReadFrequently: true });
+            outCtx.imageSmoothingEnabled = true;
+            try { outCtx.imageSmoothingQuality = 'high'; } catch (e) {}
+            outCtx.drawImage(srcCanvas, cropX, cropY, cropW, cropH, 0, 0, outSize.w, outSize.h);
+            // 4) 약한 대비 보정 LUT (이진화 금지, 알파 유지) → JPEG 0.90.
+            const outData = outCtx.getImageData(0, 0, outSize.w, outSize.h);
+            applyPreprocContrast(outData);
+            outCtx.putImageData(outData, 0, 0);
+            const resizedUrl = outCanvas.toDataURL('image/jpeg', 0.90);
+            srcCanvas.width = 0; srcCanvas.height = 0;
+            outCanvas.width = 0; outCanvas.height = 0;
+            store({ format: 'jpeg', base64Data: resizedUrl.split(',')[1] });
+          } catch (e) {
+            legacyConvert(img, w, h);
+          }
         };
+        img.onerror = () => { storeOriginalDataUrl(); };
         img.src = dataUrl;
       });
     }
