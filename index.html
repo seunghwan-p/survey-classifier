@@ -638,7 +638,7 @@
         <div>
           <label class="block text-xs font-semibold text-slate-700 mb-1.5">API 엔드포인트 URL</label>
           <input type="url" id="apiEndpointInput" placeholder="https://api.typesafe.ai/v1/classify" class="w-full px-3.5 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 font-mono" />
-          <p class="text-[11px] text-slate-400 mt-1">CORS 차단 시 프록시 URL 또는 실제 TypeSafe AI 엔드포인트로 변경할 수 있습니다.</p>
+          <p class="text-[11px] text-slate-400 mt-1">CORS 차단 시 프록시 URL 또는 실제 TypeSafe AI 엔드포인트로 변경할 수 있습니다. 로그인·프로젝트 기능은 공식 서버 주소에서만 동작하며, 다른 주소에는 로그인 토큰을 보내지 않습니다.</p>
         </div>
 
         <div>
@@ -1538,10 +1538,8 @@
 
     async function runAiTemplateExtraction(pages, btn, switchToSetup = false) {
       showToast(`Claude Sonnet 5.6이 설문지 ${pages.length}페이지를 병렬 분석 중입니다...`, 'info');
-      const baseEndpoint = (state.settings.apiEndpoint || 'https://survey-classifier.hseung0131.workers.dev').replace(/\/+$/, '');
-      const headers = { 'Content-Type': 'application/json' };
-      if (state.settings.accessPin) headers['X-Access-Pin'] = state.settings.accessPin;
-      if (typeof scAuthToken !== 'undefined' && scAuthToken) headers['Authorization'] = `Bearer ${scAuthToken}`;
+      const baseEndpoint = (state.settings.apiEndpoint || SC_OFFICIAL_API_ORIGIN).replace(/\/+$/, '');
+      const headers = { 'Content-Type': 'application/json', ...scBuildAuthHeaders(baseEndpoint) };
 
       const pageResults = new Array(pages.length);
       let nextIdx = 0;
@@ -3099,16 +3097,7 @@
             headers: {
               'Content-Type': 'application/json',
               'TypeSafe-Danger-Zone-Images': 'true',
-              ...(state.settings.accessPin && state.settings.accessPin.trim()
-                ? { 'X-Access-Pin': state.settings.accessPin.trim() }
-                : {}),
-              ...(r2Ref && typeof scAuthToken !== 'undefined' && scAuthToken
-                ? { 'Authorization': `Bearer ${scAuthToken}` }
-                : (state.settings.apiKey && state.settings.apiKey.trim()
-                  ? { 'Authorization': `Bearer ${state.settings.apiKey.trim()}` }
-                  : (typeof scAuthToken !== 'undefined' && scAuthToken
-                    ? { 'Authorization': `Bearer ${scAuthToken}` }
-                    : {}))),
+              ...scBuildAuthHeaders(state.settings.apiEndpoint),
             },
             body: JSON.stringify(payload),
             signal: AbortSignal.timeout(45000),
@@ -3162,10 +3151,7 @@
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(state.settings.accessPin && state.settings.accessPin.trim()
-            ? { 'X-Access-Pin': state.settings.accessPin.trim() }
-            : {}),
-          ...(typeof scAuthToken !== 'undefined' && scAuthToken ? { 'Authorization': `Bearer ${scAuthToken}` } : {}),
+          ...scBuildAuthHeaders(endpoint),
         },
         body: JSON.stringify({
           ...imageField,
@@ -3199,10 +3185,7 @@
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(state.settings.accessPin && state.settings.accessPin.trim()
-            ? { 'X-Access-Pin': state.settings.accessPin.trim() }
-            : {}),
-          ...(typeof scAuthToken !== 'undefined' && scAuthToken ? { 'Authorization': `Bearer ${scAuthToken}` } : {}),
+          ...scBuildAuthHeaders(endpoint),
         },
         body: JSON.stringify({
           ...imageField,
@@ -3246,10 +3229,7 @@
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            ...(state.settings.accessPin && state.settings.accessPin.trim()
-              ? { 'X-Access-Pin': state.settings.accessPin.trim() }
-              : {}),
-            ...(typeof scAuthToken !== 'undefined' && scAuthToken ? { 'Authorization': `Bearer ${scAuthToken}` } : {}),
+            ...scBuildAuthHeaders(endpoint),
           },
           body: JSON.stringify({
             ...imageField,
@@ -5723,7 +5703,10 @@
       if (Array.isArray(snap.questions) && snap.questions.length) state.questions = snap.questions.map(q => (q && typeof q === 'object' && q.allowBlank !== undefined ? { ...q, allowBlank: Boolean(q.allowBlank) } : q));
       if (Array.isArray(snap.skipRules)) state.skipRules = normalizeSkipRules(snap.skipRules);
       if (snap.settings && typeof snap.settings === 'object') {
-        state.settings = { ...state.settings, ...snap.settings };
+        const safeSettings = Object.assign({}, snap.settings);
+        if (safeSettings.apiEndpoint !== undefined && typeof safeSettings.apiEndpoint !== 'string') delete safeSettings.apiEndpoint;
+        if (safeSettings.apiKey !== undefined && typeof safeSettings.apiKey !== 'string') delete safeSettings.apiKey;
+        state.settings = { ...state.settings, ...safeSettings };
       }
       if (Array.isArray(snap.results)) {
         state.results = snap.results;
@@ -5936,20 +5919,55 @@
       scSaveAuthStorage();
     }
 
+    // ---- 인증 헤더는 대상 origin이 정확히 일치할 때만 첨부한다 ----
+    // 세션 토큰(scAuthToken)은 공식 Worker 주소에만, TypeSafe API 키(state.settings.apiKey)는 api.typesafe.ai 에만.
+    // 그 외 주소(사용자가 입력한 프록시 등)에는 인증 헤더를 붙이지 않는다.
+    const SC_OFFICIAL_API_ORIGIN = 'https://survey-classifier.hseung0131.workers.dev';
+    const TYPESAFE_API_ORIGIN = 'https://api.typesafe.ai';
+
+    function scOriginOf(url) {
+      const m = /^([a-z][a-z0-9+.-]*):\/\/([^\/?#\s]+)/i.exec(String(url || '').trim());
+      if (!m) return '';
+      const scheme = m[1].toLowerCase();
+      let host = m[2].toLowerCase();
+      if (scheme === 'https' && host.endsWith(':443')) host = host.slice(0, -4);
+      if (scheme === 'http' && host.endsWith(':80')) host = host.slice(0, -3);
+      return scheme + '://' + host;
+    }
+
+    function scBuildAuthHeaders(baseUrl, opts = {}) {
+      const headers = {};
+      const origin = scOriginOf(baseUrl);
+      if (origin === SC_OFFICIAL_API_ORIGIN) {
+        const token = opts.sessionToken !== undefined ? opts.sessionToken : (typeof scAuthToken !== 'undefined' ? scAuthToken : '');
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+      } else if (origin === TYPESAFE_API_ORIGIN) {
+        const key = String(opts.apiKey !== undefined ? opts.apiKey : ((state.settings && state.settings.apiKey) || '')).trim();
+        if (key) headers['Authorization'] = `Bearer ${key}`;
+      }
+      return headers;
+    }
+
+    function scAuthBase() {
+      return SC_OFFICIAL_API_ORIGIN;
+    }
+
     function scApiBase() {
-      return (state.settings.apiEndpoint || 'https://survey-classifier.hseung0131.workers.dev').trim().replace(/\/+$/, '');
+      return (state.settings.apiEndpoint || SC_OFFICIAL_API_ORIGIN).trim().replace(/\/+$/, '');
     }
 
     async function scApiFetch(path, opts = {}) {
-      const headers = Object.assign({}, opts.headers || {});
-      if (scAuthToken) headers['Authorization'] = `Bearer ${scAuthToken}`;
-      return await fetch(scApiBase() + path, { ...opts, headers });
+      // 계정(/auth/*) API는 설정과 무관하게 항상 공식 Worker 주소로 호출한다.
+      const base = String(path || '').startsWith('/auth/') ? scAuthBase() : scApiBase();
+      const headers = Object.assign({}, opts.headers || {}, scBuildAuthHeaders(base));
+      return await fetch(base + path, { ...opts, headers });
     }
 
     function scSanitizedSettings() {
       const s = Object.assign({}, state.settings || {});
       delete s.apiKey;
       delete s.accessPin;
+      delete s.apiEndpoint; // 서버 프로젝트에는 API 주소를 저장하지 않는다(기기별 설정)
       s.totalPages = state.totalPages;
       s.groupingMode = state.groupingMode;
       return s;
@@ -5999,7 +6017,7 @@
       try {
         const res = await fetch(`${scApiBase()}/projects/${encodeURIComponent(pid)}`, {
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${scAuthToken}` },
+          headers: { 'Content-Type': 'application/json', ...scBuildAuthHeaders(scApiBase()) },
           body: JSON.stringify(scBuildProjectPatch()),
         });
         if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -6018,7 +6036,7 @@
       try {
         fetch(`${scApiBase()}/projects/${encodeURIComponent(scActiveProjectId)}`, {
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${scAuthToken}` },
+          headers: { 'Content-Type': 'application/json', ...scBuildAuthHeaders(scApiBase()) },
           body: JSON.stringify(scBuildProjectPatch()),
           keepalive: true,
         }).catch(() => {});
@@ -6035,7 +6053,8 @@
       if (!file || !file.serverFileId) return null;
       if (!scAuthToken || !scActiveProjectId) return null;
       const ep = (state.settings.apiEndpoint || '').trim();
-      if (!ep || ep.replace(/\/+$/, '') === 'https://api.typesafe.ai/v1/classify') return null;
+      // R2 fileId 참조는 공식 Worker 주소로 보낼 때만 쓸 수 있다(세션 토큰이 붙는 유일한 주소).
+      if (!ep || scOriginOf(ep) !== SC_OFFICIAL_API_ORIGIN) return null;
       const rot = ((Number(file.rotation) || 0) % 360 + 360) % 360;
       if (rot !== 0) return null;
       if (file.preprocessed !== true) return null;
@@ -6047,7 +6066,7 @@
       try {
         await fetch(`${scApiBase()}/projects/${encodeURIComponent(scActiveProjectId)}/files/${encodeURIComponent(fileId)}`, {
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${scAuthToken}` },
+          headers: { 'Content-Type': 'application/json', ...scBuildAuthHeaders(scApiBase()) },
           body: JSON.stringify(patch || {}),
         });
       } catch (e) {
@@ -6066,7 +6085,7 @@
       file._dataUrlPromise = (async () => {
         try {
           const res = await fetch(`${scApiBase()}/projects/${encodeURIComponent(pid)}/files/${encodeURIComponent(file.serverFileId)}`, {
-            headers: { 'Authorization': `Bearer ${token}` },
+            headers: scBuildAuthHeaders(scApiBase(), { sessionToken: token }),
           });
           if (!res.ok) return '';
           const blob = await res.blob();
@@ -6108,13 +6127,13 @@
         const res = await fetch(`${scApiBase()}/projects/${encodeURIComponent(scActiveProjectId)}/files`, {
           method: 'POST',
           headers: {
-            'Authorization': `Bearer ${scAuthToken}`,
             'Content-Type': blob.type || 'image/jpeg',
             'X-File-Name': encodeURIComponent(file.name || 'page.jpg'),
             'X-File-Rotation': String(Number(file.rotation) || 0),
             'X-Preprocessed': file.preprocessed === true ? '1' : '0',
             'X-Respondent-Id': encodeURIComponent(parsed.respondentId || ''),
             'X-Page-Num': String(parsed.pageNum || ''),
+            ...scBuildAuthHeaders(scApiBase()),
           },
           body: blob,
         });
@@ -6186,7 +6205,7 @@
       try {
         await fetch(`${scApiBase()}/projects/${encodeURIComponent(scActiveProjectId)}/files/${encodeURIComponent(fileId)}`, {
           method: 'DELETE',
-          headers: { 'Authorization': `Bearer ${scAuthToken}` },
+          headers: scBuildAuthHeaders(scApiBase()),
         });
         const key = scActiveProjectId + ':' + fileId;
         if (scPreviewCache.has(key)) {
@@ -6220,7 +6239,7 @@
       file._previewPromise = (async () => {
         try {
           const res = await fetch(`${scApiBase()}/projects/${encodeURIComponent(pid)}/files/${encodeURIComponent(file.serverFileId)}`, {
-            headers: { 'Authorization': `Bearer ${token}` },
+            headers: scBuildAuthHeaders(scApiBase(), { sessionToken: token }),
           });
           if (!res.ok) return '';
           const blob = await res.blob();
@@ -6282,6 +6301,7 @@
         const srvSettings = Object.assign({}, srvSettingsRaw);
         delete srvSettings.apiKey;
         delete srvSettings.accessPin;
+        delete srvSettings.apiEndpoint; // 원격 프로젝트 설정으로 API 주소·키를 덮어쓰지 않는다
         delete srvSettings.totalPages;
         delete srvSettings.groupingMode;
         const prevSettings = state.settings || {};
@@ -6638,7 +6658,7 @@
       }
       btn.disabled = true;
       try {
-        const res = await fetch(`${scApiBase()}/auth/login`, {
+        const res = await fetch(`${scAuthBase()}/auth/login`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ username, password }),
@@ -6676,7 +6696,7 @@
       }
       btn.disabled = true;
       try {
-        const res = await fetch(`${scApiBase()}/auth/register`, {
+        const res = await fetch(`${scAuthBase()}/auth/register`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ username, password, inviteCode }),
@@ -6719,7 +6739,7 @@
       try { await scFlushProjectSave(); } catch (e) {}
       try {
         if (scAuthToken) {
-          await fetch(`${scApiBase()}/auth/logout`, { method: 'POST', headers: { 'Authorization': `Bearer ${scAuthToken}` } });
+          await fetch(`${scAuthBase()}/auth/logout`, { method: 'POST', headers: { 'Authorization': `Bearer ${scAuthToken}` } });
         }
       } catch (e) {}
       scClearAuthStorage();
