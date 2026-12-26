@@ -2101,10 +2101,22 @@
         return;
       }
 
+      let imgR2Result = null;
       if (imgFiles.length) {
         const loadedImgs = await Promise.all(imgFiles.map(file => readImageFileForUpload(file)));
-        // 로그인 상태 + 활성 프로젝트가 있으면 R2로 바이너리 직접 업로드 (serverFileId 부여)
-        if (typeof scUploadFilesToProject === 'function') await scUploadFilesToProject(loadedImgs);
+        // 로그인 상태 + 활성 프로젝트가 있으면 R2로 바이너리 직접 업로드 (serverFileId 부여).
+        // 업로드 동안에는 #pdfProgressBanner 에 R2 진행률을 표시하고, 끝나면 숨긴다.
+        const canR2 = typeof scUploadFilesToProject === 'function'
+          && typeof scAuthToken !== 'undefined' && !!scAuthToken
+          && typeof scActiveProjectId !== 'undefined' && !!scActiveProjectId;
+        const r2Targets = loadedImgs.filter(f => f && !f.isBlankPlaceholder && !f.serverFileId && f.dataUrl);
+        if (canR2 && r2Targets.length) {
+          if (typeof scShowR2UploadBanner === 'function') scShowR2UploadBanner(0, r2Targets.length, 0);
+          imgR2Result = await scUploadFilesToProject(loadedImgs);
+          if (typeof scHideR2UploadBanner === 'function') scHideR2UploadBanner();
+        } else if (typeof scUploadFilesToProject === 'function') {
+          await scUploadFilesToProject(loadedImgs);
+        }
         state.files.push(...loadedImgs);
       }
 
@@ -2178,12 +2190,30 @@
           }
           await pdfDoc.destroy();
         }
-        banner.classList.add('hidden');
-        if (typeof scUploadFilesToProject === 'function') await scUploadFilesToProject(pdfUploadedRecords);
+        // 변환된 묶음을 R2 업로드 시작 전에 바로 화면에 반영한다.
         regroupFiles();
+        let r2Result = null;
+        const canR2 = typeof scUploadFilesToProject === 'function'
+          && typeof scAuthToken !== 'undefined' && !!scAuthToken
+          && typeof scActiveProjectId !== 'undefined' && !!scActiveProjectId;
+        const r2Targets = pdfUploadedRecords.filter(f => f && !f.isBlankPlaceholder && !f.serverFileId && f.dataUrl);
+        if (canR2 && r2Targets.length) {
+          // 배너를 변환 진행률에서 R2 업로드 진행률로 바꿔 계속 표시한다.
+          if (typeof scShowR2UploadBanner === 'function') scShowR2UploadBanner(0, r2Targets.length, 0);
+          r2Result = await scUploadFilesToProject(pdfUploadedRecords);
+          if (typeof scHideR2UploadBanner === 'function') scHideR2UploadBanner();
+        } else {
+          banner.classList.add('hidden');
+          if (typeof scUploadFilesToProject === 'function') await scUploadFilesToProject(pdfUploadedRecords);
+        }
         saveFilesToIndexedDB();
         saveMetaToLocal();
-        showToast(`PDF ${totalPdfPages}페이지를 ${state.groups.length}개 세트로 자동 분할했습니다.`, 'success');
+        const pdfR2Note = r2Result && r2Result.total > 0
+          ? (r2Result.failed > 0
+              ? ` · 서버(R2) 업로드 ${r2Result.ok}/${r2Result.total}장 완료(${r2Result.failed}장 실패)`
+              : ` · 서버(R2) 업로드 ${r2Result.ok}/${r2Result.total}장 완료`)
+          : '';
+        showToast(`PDF ${totalPdfPages}페이지를 ${state.groups.length}개 세트로 자동 분할했습니다${pdfR2Note}.`, r2Result && r2Result.failed > 0 ? 'warning' : 'success');
         return;
       }
 
@@ -2191,7 +2221,12 @@
       saveFilesToIndexedDB();
       saveMetaToLocal();
       if (typeof scHydratePreviewImgs === 'function') scHydratePreviewImgs(document.getElementById('groupsContainer'));
-      showToast(`${imgFiles.length}장의 이미지가 그룹핑되었습니다.`, 'success');
+      const imgR2Note = imgR2Result && imgR2Result.total > 0
+        ? (imgR2Result.failed > 0
+            ? ` · 서버(R2) 업로드 ${imgR2Result.ok}/${imgR2Result.total}장 완료(${imgR2Result.failed}장 실패)`
+            : ` · 서버(R2) 업로드 ${imgR2Result.ok}/${imgR2Result.total}장 완료`)
+        : '';
+      showToast(`${imgFiles.length}장의 이미지가 그룹핑되었습니다${imgR2Note}.`, imgR2Result && imgR2Result.failed > 0 ? 'warning' : 'success');
     }
 
     function parseFilename(name) {
@@ -3613,7 +3648,8 @@
 
     // 배치 분류가 진행 중일 때는 실수로 탭을 닫거나 새로고침하지 않도록 브라우저 경고를 띄운다.
     function handleBeforeUnload(e) {
-      if (!isBatchClassifying) return;
+      const r2Uploading = typeof scIsR2Uploading === 'function' && scIsR2Uploading();
+      if (!isBatchClassifying && !r2Uploading) return;
       e.preventDefault();
       e.returnValue = '';
     }
@@ -5312,7 +5348,35 @@
     let scApplyingProject = false;
     let scProjectSaveTimer = null;
     let scProjectSavePending = false;
+    let scActiveUploadCount = 0; // 진행 중인 R2 업로드 작업 수(중첩 포함)
     const scPreviewCache = new Map(); // key: projectId:fileId -> objectURL (LRU 64)
+
+    function scIsR2Uploading() {
+      return scActiveUploadCount > 0;
+    }
+
+    // R2 업로드 진행률을 기존 #pdfProgressBanner 에 표시한다(PDF 변환 배너와 같은 요소 재사용).
+    function scShowR2UploadBanner(done, total, failed) {
+      const banner = document.getElementById('pdfProgressBanner');
+      const pText = document.getElementById('pdfProgressText');
+      const pPct = document.getElementById('pdfProgressPct');
+      if (!banner) return;
+      const t = Math.max(0, Number(total) || 0);
+      const d = Math.max(0, Math.min(t || Infinity, Number(done) || 0));
+      const f = Math.max(0, Number(failed) || 0);
+      const pct = t > 0 ? Math.min(100, Math.round((d / t) * 100)) : 0;
+      if (banner.classList) banner.classList.remove('hidden');
+      const text = `서버(R2) 업로드 중... (${d} / ${t}장${f ? ` · 실패 ${f}장` : ''}) — 완료 전 창을 닫지 마세요`;
+      const pctText = `${pct}%`;
+      if (pText && pText.textContent !== text) pText.textContent = text;
+      if (pPct && pPct.textContent !== pctText) pPct.textContent = pctText;
+    }
+
+    function scHideR2UploadBanner() {
+      if (scActiveUploadCount > 0) return;
+      const banner = document.getElementById('pdfProgressBanner');
+      if (banner && banner.classList) banner.classList.add('hidden');
+    }
 
     function scLoadAuthStorage() {
       try {
@@ -5536,23 +5600,51 @@
       }
     }
 
-    async function scUploadFilesToProject(records) {
-      if (!scAuthToken || !scActiveProjectId) return;
+    async function scUploadFilesToProject(records, opts = {}) {
+      if (!scAuthToken || !scActiveProjectId) return { total: 0, done: 0, ok: 0, failed: 0 };
       const targets = (records || []).filter(f => f && !f.isBlankPlaceholder && !f.serverFileId && f.dataUrl);
-      if (!targets.length) return;
-      let nextIdx = 0;
-      const workers = Array.from({ length: Math.min(4, targets.length) }, async () => {
-        while (nextIdx < targets.length) {
-          const idx = nextIdx++;
-          await scUploadFileRecord(targets[idx]);
+      if (!targets.length) return { total: 0, done: 0, ok: 0, failed: 0 };
+      const total = targets.length;
+      const pid = scActiveProjectId;
+      let done = 0;
+      let okCount = 0;
+      const report = () => {
+        const progress = { done, total, ok: okCount, failed: done - okCount };
+        scShowR2UploadBanner(done, total, progress.failed);
+        if (typeof opts.onProgress === 'function') {
+          try { opts.onProgress(progress); } catch (e) {}
         }
-      });
-      await Promise.all(workers);
-      const okCount = targets.filter(f => f.serverFileId).length;
-      if (okCount < targets.length) {
-        showToast(`R2 업로드 ${okCount}/${targets.length}장 완료 — 실패한 파일은 브라우저에서 직접 전송됩니다.`, 'warning');
+      };
+      scActiveUploadCount++;
+      try {
+        report();
+        let nextIdx = 0;
+        const workers = Array.from({ length: Math.min(4, total) }, async () => {
+          while (nextIdx < total) {
+            const idx = nextIdx++;
+            let ok = false;
+            try { ok = await scUploadFileRecord(targets[idx]); } catch (e) { ok = false; }
+            if (ok) okCount++;
+            done++;
+            report();
+          }
+        });
+        await Promise.all(workers);
+        // 헤더 프로젝트 바의 `· N장`을 새로고침 없이 즉시 반영한다.
+        if (okCount > 0) {
+          const projItem = (scProjects || []).find(p => p.id === pid);
+          if (projItem) projItem.fileCount = (Number(projItem.fileCount) || 0) + okCount;
+          scRenderProjectBar();
+        }
+        if (okCount < total) {
+          showToast(`R2 업로드 ${okCount}/${total}장 완료 — 실패한 파일은 브라우저에서 직접 전송됩니다.`, 'warning');
+        }
+        scScheduleProjectSave();
+      } finally {
+        scActiveUploadCount = Math.max(0, scActiveUploadCount - 1);
+        if (scActiveUploadCount === 0) scHideR2UploadBanner();
       }
-      scScheduleProjectSave();
+      return { total, done, ok: okCount, failed: total - okCount };
     }
 
     async function scDeleteServerFile(fileId) {
@@ -5765,7 +5857,10 @@
           // 지금까지의 로컬 작업(양식·파일·결과)을 새 프로젝트로 그대로 올린다.
           scActiveProjectId = project.id;
           try { localStorage.setItem(ACTIVE_PROJECT_KEY, project.id); } catch (e) {}
+          const adoptTargets = (state.files || []).filter(f => f && !f.isBlankPlaceholder && !f.serverFileId && f.dataUrl);
+          if (adoptTargets.length) scShowR2UploadBanner(0, adoptTargets.length, 0);
           await scUploadFilesToProject(state.files || []);
+          scHideR2UploadBanner();
           scProjectSavePending = true;
           await scFlushProjectSave();
           await scSelectProject(project.id, { skipFlush: true });
@@ -5792,6 +5887,13 @@
 
     async function onProjectSelectChange(pid) {
       if (!pid || pid === scActiveProjectId) return;
+      if (scIsR2Uploading()) {
+        // 업로드 중 프로젝트 전환 시 진행 중인 파일이 유실될 수 있어 막고 선택을 되돌린다.
+        const sel = document.getElementById('projectSelect');
+        if (sel && scActiveProjectId) sel.value = scActiveProjectId;
+        showToast('서버(R2) 업로드가 진행 중입니다. 완료 후 프로젝트를 전환해 주세요.', 'warning');
+        return;
+      }
       await scSelectProject(pid);
     }
 
