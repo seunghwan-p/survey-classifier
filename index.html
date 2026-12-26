@@ -80,6 +80,12 @@
     .cd-scroll::-webkit-scrollbar-track { background: transparent; }
     .cd-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; }
     .cd-scroll::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+    /* 결과 표: border-collapse는 iOS Safari에서 sticky 열과 가로 스크롤이 스크롤 컨테이너 밖으로 새므로
+       border-separate + 셀별 아래 테두리로 같은 모양을 유지한다. */
+    #resultsTableHead th { border-bottom: 1px solid #e2e8f0; }
+    #resultsTableBody td { border-bottom: 1px solid #f1f5f9; }
+    #resultsTableBody tr:last-child td { border-bottom: 0; }
   </style>
 </head>
 <body class="bg-[#F7F7F5] text-slate-900 font-sans antialiased min-h-screen flex flex-col">
@@ -273,7 +279,7 @@
   </div>
 
   <!-- Main Single Workspace -->
-  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+  <main class="flex-1 max-w-7xl w-full min-w-0 mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
 
     <!-- ==================== SECTION 1: 업로드 & 분류 실행 ==================== -->
     <section id="workspaceUploadSection" class="bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 shadow-sm space-y-5">
@@ -371,11 +377,11 @@
     </section>
 
     <!-- ==================== SECTION 2: 결과 및 검수 대시보드 ==================== -->
-    <section id="workspaceResultsSection" class="space-y-5">
+    <section id="workspaceResultsSection" class="min-w-0 max-w-full space-y-5">
       <div id="emptyResultsState" class="hidden"></div>
 
       <!-- Dashboard Content -->
-      <div id="dashboardContent" class="hidden space-y-5">
+      <div id="dashboardContent" class="hidden space-y-5 min-w-0 max-w-full overflow-x-clip">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2">
             <h2 class="text-base sm:text-lg font-bold text-slate-900 tracking-tight">분류 결과 및 검수</h2>
@@ -481,11 +487,11 @@
         </div>
 
         <!-- 1-Row-Per-Respondent Table -->
-        <div class="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
-          <div class="overflow-x-auto">
-            <table class="w-full text-left border-collapse">
-              <thead id="resultsTableHead" class="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600 whitespace-nowrap"></thead>
-              <tbody id="resultsTableBody" class="divide-y divide-slate-100 text-sm"></tbody>
+        <div class="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden min-w-0 max-w-full">
+          <div id="resultsTableScroll" class="overflow-x-auto overscroll-x-contain max-w-full min-w-0">
+            <table class="w-full text-left border-separate border-spacing-0">
+              <thead id="resultsTableHead" class="bg-slate-50 text-xs font-semibold text-slate-600 whitespace-nowrap"></thead>
+              <tbody id="resultsTableBody" class="text-sm"></tbody>
             </table>
           </div>
         </div>
@@ -4332,23 +4338,16 @@
         return;
       }
 
-      // 전체 보기: 기존 문항별 셀 그대로 + 페이지 필터 + 좌우 고정 열(응답자 ID / 관리)
+      // 전체 보기: 응답자 ID(왼쪽 고정) + 문항별 셀 + 페이지 필터 — 스캔 장수·상태·관리 열은 두지 않는다
       head.innerHTML = `
         <tr>
           <th class="${stickyLeftTh} px-4 py-3 text-left">응답자 ID</th>
-          <th class="px-4 py-3">스캔 장수</th>
-          <th class="px-4 py-3">상태</th>
           ${visibleQuestions.map(q => `<th class="px-4 py-3" title="${escapeHtml(q.title)}"><div class="max-w-[140px] truncate text-xs font-semibold text-slate-700" title="${escapeHtml(q.title)}">${escapeHtml(q.title)}</div><div class="mt-0.5 text-[10px] font-mono font-medium text-slate-400">${escapeHtml(q.id)}</div></th>`).join('')}
-          <th class="${stickyRightTh} px-4 py-3 text-right">관리</th>
         </tr>
       `;
 
       body.innerHTML = filtered.map(r => {
         const realIdx = state.results.findIndex(item => item.respondentId === r.respondentId);
-        let statusBadge = '';
-        if (r.status === '완료') statusBadge = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">완료</span>`;
-        else if (r.status === '검수 필요') statusBadge = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">검수 필요</span>`;
-        else statusBadge = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200">페이지 누락</span>`;
 
         const cells = visibleQuestions.map(q => {
           const ans = r.answers[q.id] || { value: '-', confidence: 0 };
@@ -4385,12 +4384,7 @@
         return `
           <tr data-respondent-id="${escapeHtml(r.respondentId)}" data-status="${escapeHtml(r.status)}" onclick="openReviewPanel(${realIdx})" class="group hover:bg-slate-50 cursor-pointer transition-colors">
             <td class="${stickyLeftTd} px-4 py-3 font-mono font-bold text-slate-900 whitespace-nowrap">${escapeHtml(r.respondentId)}</td>
-            <td class="px-4 py-3 text-xs font-semibold ${r.missingPages.length ? 'text-rose-600' : 'text-slate-600'} whitespace-nowrap">${r.pageCount}/${r.expectedPages}장</td>
-            <td class="px-4 py-3 whitespace-nowrap">${statusBadge}</td>
             ${cells}
-            <td class="${stickyRightTd} px-4 py-3 text-right whitespace-nowrap">
-              <button onclick="event.stopPropagation(); openReviewPanel(${realIdx})" class="px-3 py-1.5 text-xs font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-lg">검수</button>
-            </td>
           </tr>
         `;
       }).join('');
