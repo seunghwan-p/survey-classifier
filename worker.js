@@ -1,6 +1,21 @@
 const CLAUDE_FETCH_TIMEOUT_MS = 30000; // /read-phone, /read-text (Haiku/Sonnet 호출당 30초)
 const EXTRACT_TEMPLATE_FETCH_TIMEOUT_MS = 45000; // /extract-template (다중 페이지 이미지 분석 45초)
 
+// ---- 계정·프로젝트·R2 상수 ----
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 세션 30일
+const PBKDF2_ITERATIONS = 100000;
+const R2_TOTAL_LIMIT_BYTES = 9 * 1024 * 1024 * 1024; // R2 전체 저장 하드 한도 9GB (무료 10GB 초과 과금 원천 차단)
+const MAX_SINGLE_FILE_BYTES = 50 * 1024 * 1024; // 파일 1개 상한 50MB
+const ALLOWED_ORIGIN = "https://seunghwan-p.github.io";
+const CORS_METHODS = "GET, POST, PUT, PATCH, DELETE, OPTIONS";
+const CORS_ALLOW_HEADERS = "Content-Type, Authorization, TypeSafe-Danger-Zone-Images, X-Access-Pin, X-Verify-Only, X-File-Name, X-File-Rotation, X-Preprocessed, X-Respondent-Id, X-Page-Num";
+const corsHeaders = {
+  "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
+  "Access-Control-Allow-Methods": CORS_METHODS,
+  "Access-Control-Allow-Headers": CORS_ALLOW_HEADERS,
+  "Access-Control-Max-Age": "86400",
+};
+
 // Claude API 호출이 길어질 때 Worker가 무한 대기하지 않도록 AbortController로 타임아웃을 건다.
 async function fetchWithTimeout(url, options, timeoutMs) {
   const canAbort = typeof AbortController === "function" && typeof setTimeout === "function";
@@ -28,50 +43,744 @@ async function fetchWithTimeout(url, options, timeoutMs) {
   }
 }
 
+// ---- 공통 응답/인증 헬퍼 ----
+function jsonResponse(data, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json; charset=utf-8", ...extraHeaders },
+  });
+}
+
+function bytesToHex(bytes) {
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) out += bytes[i].toString(16).padStart(2, "0");
+  return out;
+}
+
+function hexToBytes(hex) {
+  const h = String(hex || "");
+  const out = new Uint8Array(Math.floor(h.length / 2));
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(h.substring(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+function randomHex(byteLen) {
+  const b = new Uint8Array(byteLen);
+  crypto.getRandomValues(b);
+  return bytesToHex(b);
+}
+
+async function sha256Hex(text) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(text)));
+  return bytesToHex(new Uint8Array(buf));
+}
+
+// PBKDF2(SHA-256, 100000회, 16바이트 salt) -> 32바이트 hex
+async function pbkdf2HashHex(password, saltHex) {
+  const keyMaterial = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(String(password)),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt: hexToBytes(saltHex), iterations: PBKDF2_ITERATIONS },
+    keyMaterial,
+    256
+  );
+  return bytesToHex(new Uint8Array(bits));
+}
+
+function timingSafeEqualHex(a, b) {
+  const sa = String(a || "");
+  const sb = String(b || "");
+  if (sa.length !== sb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < sa.length; i++) diff |= sa.charCodeAt(i) ^ sb.charCodeAt(i);
+  return diff === 0;
+}
+
+// R2 바이트 -> base64 (스택 오버플로 방지: 32KB 청크 루프)
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const CHUNK = 0x8000; // 32KB
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    const slice = bytes.subarray(i, Math.min(i + CHUNK, bytes.length));
+    binary += String.fromCharCode.apply(null, slice);
+  }
+  return btoa(binary);
+}
+
+function safeJsonParse(text, fallback) {
+  if (text == null || text === "") return fallback;
+  try {
+    const v = JSON.parse(text);
+    return v == null ? fallback : v;
+  } catch (e) {
+    return fallback;
+  }
+}
+
+function getBearerToken(request) {
+  const h = request.headers.get("Authorization") || "";
+  const m = /^Bearer\s+(.+)$/i.exec(h.trim());
+  return m ? m[1].trim() : "";
+}
+
+// Bearer 세션 토큰 -> SHA-256 -> D1 sessions JOIN users (만료 체크)
+async function authenticateToken(token, env) {
+  if (!token || !env.DB) return null;
+  const tokenHash = await sha256Hex(token);
+  const row = await env.DB
+    .prepare("SELECT s.token_hash AS token_hash, s.expires_at AS expires_at, u.id AS id, u.username AS username, u.role AS role FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?")
+    .bind(tokenHash)
+    .first();
+  if (!row) return null;
+  if (!row.expires_at || Date.parse(row.expires_at) <= Date.now()) {
+    try {
+      await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(tokenHash).run();
+    } catch (e) {}
+    return null;
+  }
+  return { id: row.id, username: row.username, role: row.role || "user" };
+}
+
+async function requireUser(request, env) {
+  const token = getBearerToken(request);
+  if (!token) return null;
+  return await authenticateToken(token, env);
+}
+
+// AI 엔드포인트용 인증: Bearer 세션 토큰 또는 기존 X-Access-Pin 둘 중 하나면 통과
+async function resolveAiScope(request, env) {
+  const token = getBearerToken(request);
+  if (token) {
+    const user = await authenticateToken(token, env);
+    if (user) return { authorized: true, user };
+  }
+  if (!env.ACCESS_PIN) return { authorized: true, user: null };
+  const pin = request.headers.get("X-Access-Pin") || "";
+  if (pin === env.ACCESS_PIN) return { authorized: true, user: null };
+  return { authorized: false, user: null };
+}
+
+function encodeFileMeta(row) {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    name: row.name,
+    sizeBytes: Number(row.size_bytes) || 0,
+    mimeType: row.mime_type || "image/jpeg",
+    rotation: Number(row.rotation) || 0,
+    respondentId: row.respondent_id == null ? "" : row.respondent_id,
+    pageNum: row.page_num == null ? null : Number(row.page_num),
+    preprocessed: row.preprocessed == null ? 1 : Number(row.preprocessed),
+    createdAt: row.created_at,
+  };
+}
+
+function encodeProject(row, includeData = true) {
+  const base = {
+    id: row.id,
+    name: row.name,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+  if (!includeData) return base;
+  return {
+    ...base,
+    settings: safeJsonParse(row.settings_json, {}),
+    questions: safeJsonParse(row.questions_json, []),
+    skipRules: safeJsonParse(row.skip_rules_json, []),
+    results: safeJsonParse(row.results_json, []),
+    haikuSummary: safeJsonParse(row.haiku_summary_json, null),
+  };
+}
+
+function encodeInviteCode(row) {
+  return {
+    code: row.code,
+    maxUses: Number(row.max_uses) || 0,
+    uses: Number(row.uses) || 0,
+    createdBy: row.created_by || "",
+    createdAt: row.created_at,
+    expiresAt: row.expires_at || null,
+    note: row.note || "",
+  };
+}
+
+function generateInviteCode() {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const pick = (n) => {
+    const arr = new Uint8Array(n);
+    crypto.getRandomValues(arr);
+    let s = "";
+    for (let i = 0; i < n; i++) s += alphabet[arr[i] % alphabet.length];
+    return s;
+  };
+  return `SC-${pick(4)}-${pick(4)}`;
+}
+
+// 로그인 사용자의 R2 이미지를 꺼내 base64 로 반환 (AI 엔드포인트 fileId 지원용)
+async function loadR2ImageForUser(env, user, projectId, fileId) {
+  if (!user) return { error: "fileId로 이미지를 조회하려면 로그인(Bearer) 토큰이 필요합니다.", status: 401 };
+  if (!env.DB || !env.IMAGES_BUCKET) return { error: "R2/D1 바인딩이 설정되어 있지 않습니다.", status: 503 };
+  const row = await env.DB
+    .prepare("SELECT id, r2_key, mime_type FROM project_files WHERE id = ? AND project_id = ? AND user_id = ?")
+    .bind(String(fileId), String(projectId), user.id)
+    .first();
+  if (!row) return { error: "요청한 파일을 찾을 수 없습니다.", status: 404 };
+  const obj = await env.IMAGES_BUCKET.get(row.r2_key);
+  if (!obj) return { error: "R2에서 이미지를 찾을 수 없습니다.", status: 404 };
+  const buf = await obj.arrayBuffer();
+  return {
+    image: { media_type: row.mime_type || "image/jpeg", data: arrayBufferToBase64(buf) },
+  };
+}
+
+async function resolveAiImage(env, reqData, user) {
+  if (reqData && reqData.image && reqData.image.data) {
+    return { image: reqData.image };
+  }
+  if (reqData && reqData.fileId && reqData.projectId) {
+    return await loadR2ImageForUser(env, user, reqData.projectId, reqData.fileId);
+  }
+  return { error: "이미지 데이터가 필요합니다.", status: 400 };
+}
+
+// ---- /auth/* 라우터 ----
+async function handleAuth(request, env, url) {
+  if (!env.DB) return jsonResponse({ error: "D1 바인딩(DB)이 설정되어 있지 않습니다." }, 503);
+  const pathname = url.pathname;
+  const method = request.method;
+
+  if (pathname === "/auth/register") {
+    if (method !== "POST") return jsonResponse({ error: "Method Not Allowed" }, 405);
+    let body;
+    try {
+      body = await request.json();
+    } catch (e) {
+      return jsonResponse({ error: "JSON 본문이 필요합니다." }, 400);
+    }
+    const username = String((body && body.username) || "").trim().toLowerCase();
+    const password = String((body && body.password) || "");
+    const inviteCode = String((body && body.inviteCode) || "").trim().toUpperCase();
+    if (!/^[a-z0-9._-]{3,32}$/.test(username)) {
+      return jsonResponse({ error: "아이디는 소문자·숫자·._- 로 3~32자여야 합니다." }, 400);
+    }
+    if (password.length < 6) {
+      return jsonResponse({ error: "비밀번호는 6자 이상이어야 합니다." }, 400);
+    }
+    if (!inviteCode) {
+      return jsonResponse({ error: "초대코드를 입력해 주세요." }, 400);
+    }
+
+    const codeRow = await env.DB.prepare("SELECT code, max_uses, uses, expires_at FROM invite_codes WHERE code = ?").bind(inviteCode).first();
+    if (!codeRow) {
+      return jsonResponse({ error: "유효하지 않은 초대코드입니다." }, 403);
+    }
+    if (codeRow.expires_at && Date.parse(codeRow.expires_at) <= Date.now()) {
+      return jsonResponse({ error: "만료된 초대코드입니다." }, 403);
+    }
+    if ((Number(codeRow.uses) || 0) >= (Number(codeRow.max_uses) || 0)) {
+      return jsonResponse({ error: "사용 횟수가 모두 소진된 초대코드입니다." }, 403);
+    }
+
+    const existing = await env.DB.prepare("SELECT id FROM users WHERE username = ?").bind(username).first();
+    if (existing) {
+      return jsonResponse({ error: "이미 사용 중인 아이디입니다." }, 409);
+    }
+
+    const countRow = await env.DB.prepare("SELECT COUNT(*) AS c FROM users").first();
+    const role = (Number(countRow && countRow.c) || 0) === 0 ? "admin" : "user";
+
+    const saltHex = randomHex(16);
+    const passwordHash = await pbkdf2HashHex(password, saltHex);
+    const userId = "u_" + randomHex(12);
+    const nowIso = new Date().toISOString();
+    const token = randomHex(32);
+    const tokenHash = await sha256Hex(token);
+    const expiresAt = new Date(Date.now() + SESSION_TTL_MS).toISOString();
+
+    let batchResults;
+    try {
+      batchResults = await env.DB.batch([
+        env.DB.prepare("INSERT INTO users (id, username, password_hash, password_salt, role, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(userId, username, passwordHash, saltHex, role, nowIso),
+        env.DB.prepare("UPDATE invite_codes SET uses = uses + 1 WHERE code = ? AND uses < max_uses").bind(inviteCode),
+        env.DB.prepare("INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)").bind(tokenHash, userId, nowIso, expiresAt),
+      ]);
+    } catch (err) {
+      const msg = String((err && err.message) || err);
+      if (/UNIQUE/i.test(msg)) return jsonResponse({ error: "이미 사용 중인 아이디입니다." }, 409);
+      return jsonResponse({ error: `회원가입 처리 실패: ${msg}` }, 500);
+    }
+    const inviteUpdate = batchResults && batchResults[1];
+    const changed = inviteUpdate && inviteUpdate.meta ? Number(inviteUpdate.meta.changes) : 1;
+    if (changed === 0) {
+      // 동시 가입으로 사용 횟수가 소진된 경우: 방금 만든 계정/세션을 되돌린다.
+      try {
+        await env.DB.batch([
+          env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(tokenHash),
+          env.DB.prepare("DELETE FROM users WHERE id = ?").bind(userId),
+        ]);
+      } catch (e) {}
+      return jsonResponse({ error: "사용 횟수가 모두 소진된 초대코드입니다." }, 403);
+    }
+
+    return jsonResponse({ ok: true, token, user: { id: userId, username, role }, expiresAt }, 201);
+  }
+
+  if (pathname === "/auth/login") {
+    if (method !== "POST") return jsonResponse({ error: "Method Not Allowed" }, 405);
+    let body;
+    try {
+      body = await request.json();
+    } catch (e) {
+      return jsonResponse({ error: "JSON 본문이 필요합니다." }, 400);
+    }
+    const username = String((body && body.username) || "").trim().toLowerCase();
+    const password = String((body && body.password) || "");
+    if (!username || !password) {
+      return jsonResponse({ error: "아이디와 비밀번호를 입력해 주세요." }, 400);
+    }
+    const row = await env.DB.prepare("SELECT id, username, password_hash, password_salt, role FROM users WHERE username = ?").bind(username).first();
+    const invalidMsg = "아이디 또는 비밀번호가 올바르지 않습니다.";
+    if (!row) return jsonResponse({ error: invalidMsg }, 401);
+    const computed = await pbkdf2HashHex(password, row.password_salt);
+    if (!timingSafeEqualHex(computed, row.password_hash)) {
+      return jsonResponse({ error: invalidMsg }, 401);
+    }
+    const token = randomHex(32);
+    const tokenHash = await sha256Hex(token);
+    const nowIso = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + SESSION_TTL_MS).toISOString();
+    await env.DB.prepare("INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)").bind(tokenHash, row.id, nowIso, expiresAt).run();
+    try {
+      await env.DB.prepare("DELETE FROM sessions WHERE user_id = ? AND expires_at < ?").bind(row.id, nowIso).run();
+    } catch (e) {}
+    return jsonResponse({ ok: true, token, user: { id: row.id, username: row.username, role: row.role || "user" }, expiresAt }, 200);
+  }
+
+  // 아래부터는 로그인 필요
+  const user = await requireUser(request, env);
+  if (!user) return jsonResponse({ error: "Unauthorized: 로그인이 필요합니다." }, 401);
+
+  if (pathname === "/auth/logout") {
+    if (method !== "POST") return jsonResponse({ error: "Method Not Allowed" }, 405);
+    const token = getBearerToken(request);
+    if (token) {
+      const tokenHash = await sha256Hex(token);
+      await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(tokenHash).run();
+    }
+    return jsonResponse({ ok: true }, 200);
+  }
+
+  if (pathname === "/auth/me") {
+    if (method !== "GET") return jsonResponse({ error: "Method Not Allowed" }, 405);
+    const usageRow = await env.DB
+      .prepare("SELECT COUNT(*) AS file_count, COALESCE(SUM(size_bytes), 0) AS total_bytes FROM project_files WHERE user_id = ?")
+      .bind(user.id)
+      .first();
+    return jsonResponse({
+      ok: true,
+      user,
+      usage: {
+        totalBytes: Number(usageRow && usageRow.total_bytes) || 0,
+        fileCount: Number(usageRow && usageRow.file_count) || 0,
+        limitBytes: R2_TOTAL_LIMIT_BYTES,
+      },
+    }, 200);
+  }
+
+  if (pathname === "/auth/invite-codes") {
+    if (user.role !== "admin") return jsonResponse({ error: "관리자만 초대코드를 관리할 수 있습니다." }, 403);
+    if (method === "GET") {
+      const rows = await env.DB
+        .prepare("SELECT code, max_uses, uses, created_by, created_at, expires_at, note FROM invite_codes ORDER BY created_at DESC, rowid DESC LIMIT 200")
+        .all();
+      const list = (rows && rows.results ? rows.results : []).map(encodeInviteCode);
+      return jsonResponse({ ok: true, codes: list }, 200);
+    }
+    if (method === "POST") {
+      let body = {};
+      try {
+        body = (await request.json()) || {};
+      } catch (e) {}
+      let maxUses = parseInt(body.maxUses, 10);
+      if (!Number.isFinite(maxUses) || maxUses < 1) maxUses = 1;
+      if (maxUses > 100) maxUses = 100;
+      const note = String(body.note || "").trim().slice(0, 200);
+      let expiresAt = null;
+      if (body.expiresInDays != null && String(body.expiresInDays).trim() !== "") {
+        const days = Number(body.expiresInDays);
+        if (Number.isFinite(days) && days > 0) {
+          expiresAt = new Date(Date.now() + Math.min(days, 365) * 24 * 60 * 60 * 1000).toISOString();
+        }
+      }
+      let code = "";
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const candidate = generateInviteCode();
+        const dup = await env.DB.prepare("SELECT code FROM invite_codes WHERE code = ?").bind(candidate).first();
+        if (!dup) {
+          code = candidate;
+          break;
+        }
+      }
+      if (!code) return jsonResponse({ error: "초대코드 생성에 실패했습니다. 다시 시도해 주세요." }, 500);
+      const nowIso = new Date().toISOString();
+      await env.DB
+        .prepare("INSERT INTO invite_codes (code, max_uses, uses, created_by, created_at, expires_at, note) VALUES (?, ?, 0, ?, ?, ?, ?)")
+        .bind(code, maxUses, user.username, nowIso, expiresAt, note)
+        .run();
+      return jsonResponse({
+        ok: true,
+        code: { code, maxUses, uses: 0, createdBy: user.username, createdAt: nowIso, expiresAt, note },
+      }, 201);
+    }
+    return jsonResponse({ error: "Method Not Allowed" }, 405);
+  }
+
+  return jsonResponse({ error: "Not Found" }, 404);
+}
+
+// ---- /projects/* 라우터 (전부 user_id = authUser.id 로 격리) ----
+async function handleProjects(request, env, url) {
+  if (!env.DB) return jsonResponse({ error: "D1 바인딩(DB)이 설정되어 있지 않습니다." }, 503);
+  const user = await requireUser(request, env);
+  if (!user) return jsonResponse({ error: "Unauthorized: 로그인이 필요합니다." }, 401);
+
+  const method = request.method;
+  const pathname = url.pathname;
+  const rest = pathname.replace(/^\/projects\/?/, "");
+  const parts = rest ? rest.split("/").filter(Boolean) : [];
+  const projectId = parts[0] ? decodeURIComponent(parts[0]) : "";
+  const sub = parts[1] || "";
+  const fileId = parts[2] ? decodeURIComponent(parts[2]) : "";
+
+  // ---- /projects ----
+  if (!projectId) {
+    if (method === "GET") {
+      const projRes = await env.DB
+        .prepare("SELECT id, name, created_at, updated_at, results_json FROM projects WHERE user_id = ? ORDER BY updated_at DESC")
+        .bind(user.id)
+        .all();
+      const aggRes = await env.DB
+        .prepare("SELECT project_id, COUNT(*) AS file_count, COALESCE(SUM(size_bytes), 0) AS total_bytes FROM project_files WHERE user_id = ? GROUP BY project_id")
+        .bind(user.id)
+        .all();
+      const aggMap = new Map();
+      ((aggRes && aggRes.results) || []).forEach((r) => {
+        aggMap.set(r.project_id, { fileCount: Number(r.file_count) || 0, totalBytes: Number(r.total_bytes) || 0 });
+      });
+      const projects = ((projRes && projRes.results) || []).map((row) => {
+        const agg = aggMap.get(row.id) || { fileCount: 0, totalBytes: 0 };
+        const results = safeJsonParse(row.results_json, []);
+        return {
+          id: row.id,
+          name: row.name,
+          createdAt: row.created_at,
+          updatedAt: row.updated_at,
+          fileCount: agg.fileCount,
+          totalBytes: agg.totalBytes,
+          resultCount: Array.isArray(results) ? results.length : 0,
+        };
+      });
+      return jsonResponse({ ok: true, projects }, 200);
+    }
+    if (method === "POST") {
+      let body;
+      try {
+        body = await request.json();
+      } catch (e) {
+        return jsonResponse({ error: "JSON 본문이 필요합니다." }, 400);
+      }
+      const name = String((body && body.name) || "").trim().slice(0, 100) || "새 프로젝트";
+      const id = "p_" + randomHex(10);
+      const nowIso = new Date().toISOString();
+      const settingsJson = JSON.stringify(body && body.settings != null ? body.settings : {});
+      const questionsJson = JSON.stringify(body && body.questions != null ? body.questions : []);
+      const skipRulesJson = JSON.stringify(body && body.skipRules != null ? body.skipRules : []);
+      await env.DB
+        .prepare("INSERT INTO projects (id, user_id, name, settings_json, questions_json, skip_rules_json, results_json, haiku_summary_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)")
+        .bind(id, user.id, name, settingsJson, questionsJson, skipRulesJson, nowIso, nowIso)
+        .run();
+      const row = await env.DB.prepare("SELECT * FROM projects WHERE id = ? AND user_id = ?").bind(id, user.id).first();
+      return jsonResponse({ ok: true, project: encodeProject(row) }, 201);
+    }
+    return jsonResponse({ error: "Method Not Allowed" }, 405);
+  }
+
+  // ---- /projects/:projectId ----
+  if (!sub) {
+    if (method === "GET") {
+      const row = await env.DB.prepare("SELECT * FROM projects WHERE id = ? AND user_id = ?").bind(projectId, user.id).first();
+      if (!row) return jsonResponse({ error: "프로젝트를 찾을 수 없습니다." }, 404);
+      const filesRes = await env.DB
+        .prepare("SELECT id, project_id, name, size_bytes, mime_type, rotation, respondent_id, page_num, preprocessed, created_at FROM project_files WHERE project_id = ? AND user_id = ? ORDER BY created_at ASC, rowid ASC")
+        .bind(projectId, user.id)
+        .all();
+      const files = ((filesRes && filesRes.results) || []).map(encodeFileMeta);
+      return jsonResponse({ ok: true, project: encodeProject(row), files }, 200);
+    }
+    if (method === "PATCH") {
+      const row = await env.DB.prepare("SELECT * FROM projects WHERE id = ? AND user_id = ?").bind(projectId, user.id).first();
+      if (!row) return jsonResponse({ error: "프로젝트를 찾을 수 없습니다." }, 404);
+      let body;
+      try {
+        body = await request.json();
+      } catch (e) {
+        return jsonResponse({ error: "JSON 본문이 필요합니다." }, 400);
+      }
+      if (!body || typeof body !== "object") return jsonResponse({ error: "잘못된 요청입니다." }, 400);
+      const newName = body.name !== undefined ? (String(body.name || "").trim().slice(0, 100) || row.name) : row.name;
+      const settingsJson = body.settings !== undefined ? JSON.stringify(body.settings) : row.settings_json;
+      const questionsJson = body.questions !== undefined ? JSON.stringify(body.questions) : row.questions_json;
+      const skipRulesJson = body.skipRules !== undefined ? JSON.stringify(body.skipRules) : row.skip_rules_json;
+      const resultsJson = body.results !== undefined ? JSON.stringify(body.results) : row.results_json;
+      const haikuSummaryJson = body.haikuSummary !== undefined ? (body.haikuSummary == null ? null : JSON.stringify(body.haikuSummary)) : row.haiku_summary_json;
+      const nowIso = new Date().toISOString();
+      await env.DB
+        .prepare("UPDATE projects SET name = ?, settings_json = ?, questions_json = ?, skip_rules_json = ?, results_json = ?, haiku_summary_json = ?, updated_at = ? WHERE id = ? AND user_id = ?")
+        .bind(newName, settingsJson, questionsJson, skipRulesJson, resultsJson, haikuSummaryJson, nowIso, projectId, user.id)
+        .run();
+      const updated = await env.DB.prepare("SELECT * FROM projects WHERE id = ? AND user_id = ?").bind(projectId, user.id).first();
+      return jsonResponse({ ok: true, project: encodeProject(updated) }, 200);
+    }
+    if (method === "DELETE") {
+      const row = await env.DB.prepare("SELECT id FROM projects WHERE id = ? AND user_id = ?").bind(projectId, user.id).first();
+      if (!row) return jsonResponse({ error: "프로젝트를 찾을 수 없습니다." }, 404);
+      const keysRes = await env.DB
+        .prepare("SELECT r2_key FROM project_files WHERE project_id = ? AND user_id = ?")
+        .bind(projectId, user.id)
+        .all();
+      const keys = ((keysRes && keysRes.results) || []).map((r) => r.r2_key).filter(Boolean);
+      if (env.IMAGES_BUCKET) {
+        for (let i = 0; i < keys.length; i += 1000) {
+          await env.IMAGES_BUCKET.delete(keys.slice(i, i + 1000));
+        }
+      }
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM project_files WHERE project_id = ? AND user_id = ?").bind(projectId, user.id),
+        env.DB.prepare("DELETE FROM projects WHERE id = ? AND user_id = ?").bind(projectId, user.id),
+      ]);
+      return jsonResponse({ ok: true, deletedFiles: keys.length }, 200);
+    }
+    return jsonResponse({ error: "Method Not Allowed" }, 405);
+  }
+
+  // ---- /projects/:projectId/files ----
+  if (sub === "files" && !fileId) {
+    if (method === "POST") {
+      if (!env.IMAGES_BUCKET) return jsonResponse({ error: "R2 바인딩(IMAGES_BUCKET)이 설정되어 있지 않습니다." }, 503);
+      const proj = await env.DB.prepare("SELECT id FROM projects WHERE id = ? AND user_id = ?").bind(projectId, user.id).first();
+      if (!proj) return jsonResponse({ error: "프로젝트를 찾을 수 없습니다." }, 404);
+
+      let buf;
+      try {
+        buf = await request.arrayBuffer();
+      } catch (e) {
+        return jsonResponse({ error: "업로드 본문을 읽지 못했습니다." }, 400);
+      }
+      const sizeBytes = buf ? buf.byteLength : 0;
+      if (!sizeBytes) return jsonResponse({ error: "빈 파일은 업로드할 수 없습니다." }, 400);
+      if (sizeBytes > MAX_SINGLE_FILE_BYTES) {
+        return jsonResponse({ error: "파일 1개 크기 상한(50MB)을 초과했습니다." }, 413);
+      }
+
+      // R2 전체 저장 용량 하드 한도(9GB) 체크
+      const totalRow = await env.DB.prepare("SELECT COALESCE(SUM(size_bytes), 0) AS total FROM project_files").first();
+      const totalBytes = Number(totalRow && totalRow.total) || 0;
+      if (totalBytes + sizeBytes > R2_TOTAL_LIMIT_BYTES) {
+        return jsonResponse({
+          error: `저장 공간 한도(9GB)를 초과하여 업로드할 수 없습니다. (현재 ${Math.floor(totalBytes / (1024 * 1024))}MB 사용 중)`,
+          totalBytes,
+          limitBytes: R2_TOTAL_LIMIT_BYTES,
+        }, 413);
+      }
+
+      const mimeType = ((request.headers.get("Content-Type") || "image/jpeg").split(";")[0].trim() || "image/jpeg").slice(0, 100);
+      let fileName = "page.jpg";
+      const rawName = request.headers.get("X-File-Name");
+      if (rawName) {
+        try {
+          fileName = decodeURIComponent(rawName);
+        } catch (e) {
+          fileName = rawName;
+        }
+      }
+      fileName = String(fileName || "page.jpg").trim().slice(0, 200) || "page.jpg";
+      const rotationRaw = parseInt(request.headers.get("X-File-Rotation") || "0", 10);
+      const rotation = Number.isFinite(rotationRaw) ? ((rotationRaw % 360) + 360) % 360 : 0;
+      let respondentId = "";
+      const rawRespondent = request.headers.get("X-Respondent-Id");
+      if (rawRespondent) {
+        try {
+          respondentId = decodeURIComponent(rawRespondent);
+        } catch (e) {
+          respondentId = rawRespondent;
+        }
+      }
+      respondentId = String(respondentId || "").slice(0, 100) || null;
+      const pageNumRaw = request.headers.get("X-Page-Num");
+      const pageNumParsed = pageNumRaw == null || pageNumRaw === "" ? null : parseInt(pageNumRaw, 10);
+      const pageNum = pageNumParsed != null && Number.isFinite(pageNumParsed) ? pageNumParsed : null;
+      const ppHeader = request.headers.get("X-Preprocessed");
+      const preprocessed = ppHeader == null || ppHeader === "" ? 1 : (ppHeader === "0" || ppHeader === "false" ? 0 : 1);
+
+      const fid = "f_" + randomHex(12);
+      const r2Key = `users/${user.id}/projects/${projectId}/pages/${fid}.jpg`;
+      await env.IMAGES_BUCKET.put(r2Key, buf, { httpMetadata: { contentType: mimeType } });
+      const nowIso = new Date().toISOString();
+      await env.DB
+        .prepare("INSERT INTO project_files (id, project_id, user_id, r2_key, name, size_bytes, mime_type, rotation, respondent_id, page_num, preprocessed, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(fid, projectId, user.id, r2Key, fileName, sizeBytes, mimeType, rotation, respondentId, pageNum, preprocessed, nowIso)
+        .run();
+      return jsonResponse({
+        ok: true,
+        file: {
+          id: fid,
+          projectId,
+          name: fileName,
+          sizeBytes,
+          mimeType,
+          rotation,
+          respondentId: respondentId || "",
+          pageNum,
+          preprocessed,
+          createdAt: nowIso,
+        },
+      }, 201);
+    }
+    return jsonResponse({ error: "Method Not Allowed" }, 405);
+  }
+
+  // ---- /projects/:projectId/files/:fileId ----
+  if (sub === "files" && fileId) {
+    if (method === "GET") {
+      if (!env.IMAGES_BUCKET) return jsonResponse({ error: "R2 바인딩(IMAGES_BUCKET)이 설정되어 있지 않습니다." }, 503);
+      const row = await env.DB
+        .prepare("SELECT r2_key, mime_type FROM project_files WHERE id = ? AND project_id = ? AND user_id = ?")
+        .bind(fileId, projectId, user.id)
+        .first();
+      if (!row) return jsonResponse({ error: "파일을 찾을 수 없습니다." }, 404);
+      const obj = await env.IMAGES_BUCKET.get(row.r2_key);
+      if (!obj) return jsonResponse({ error: "R2에서 파일을 찾을 수 없습니다." }, 404);
+      const headers = {
+        ...corsHeaders,
+        "Content-Type": row.mime_type || (obj.httpMetadata && obj.httpMetadata.contentType) || "image/jpeg",
+        "Cache-Control": "private, max-age=86400",
+      };
+      if (obj.size != null) headers["Content-Length"] = String(obj.size);
+      return new Response(obj.body, { status: 200, headers });
+    }
+    if (method === "PATCH") {
+      const row = await env.DB
+        .prepare("SELECT id, project_id, name, size_bytes, mime_type, rotation, respondent_id, page_num, preprocessed, created_at FROM project_files WHERE id = ? AND project_id = ? AND user_id = ?")
+        .bind(fileId, projectId, user.id)
+        .first();
+      if (!row) return jsonResponse({ error: "파일을 찾을 수 없습니다." }, 404);
+      let body;
+      try {
+        body = await request.json();
+      } catch (e) {
+        return jsonResponse({ error: "JSON 본문이 필요합니다." }, 400);
+      }
+      if (!body || typeof body !== "object") return jsonResponse({ error: "잘못된 요청입니다." }, 400);
+      let rotation = Number(row.rotation) || 0;
+      if (body.rotation !== undefined) {
+        const r = Number(body.rotation);
+        if (Number.isFinite(r)) rotation = ((Math.round(r) % 360) + 360) % 360;
+      }
+      let respondentId = row.respondent_id;
+      if (body.respondentId !== undefined || body.respondent_id !== undefined) {
+        const val = body.respondentId !== undefined ? body.respondentId : body.respondent_id;
+        respondentId = val == null ? null : String(val).slice(0, 100) || null;
+      }
+      let pageNum = row.page_num;
+      if (body.pageNum !== undefined || body.page_num !== undefined) {
+        const val = body.pageNum !== undefined ? body.pageNum : body.page_num;
+        const n = val == null || val === "" ? null : parseInt(val, 10);
+        pageNum = n != null && Number.isFinite(n) ? n : null;
+      }
+      await env.DB
+        .prepare("UPDATE project_files SET rotation = ?, respondent_id = ?, page_num = ? WHERE id = ? AND project_id = ? AND user_id = ?")
+        .bind(rotation, respondentId, pageNum, fileId, projectId, user.id)
+        .run();
+      return jsonResponse({
+        ok: true,
+        file: encodeFileMeta({
+          ...row,
+          rotation,
+          respondent_id: respondentId,
+          page_num: pageNum,
+        }),
+      }, 200);
+    }
+    if (method === "DELETE") {
+      const row = await env.DB
+        .prepare("SELECT id, r2_key FROM project_files WHERE id = ? AND project_id = ? AND user_id = ?")
+        .bind(fileId, projectId, user.id)
+        .first();
+      if (!row) return jsonResponse({ error: "파일을 찾을 수 없습니다." }, 404);
+      if (env.IMAGES_BUCKET && row.r2_key) {
+        await env.IMAGES_BUCKET.delete(row.r2_key);
+      }
+      await env.DB
+        .prepare("DELETE FROM project_files WHERE id = ? AND project_id = ? AND user_id = ?")
+        .bind(fileId, projectId, user.id)
+        .run();
+      return jsonResponse({ ok: true }, 200);
+    }
+    return jsonResponse({ error: "Method Not Allowed" }, 405);
+  }
+
+  return jsonResponse({ error: "Not Found" }, 404);
+}
+
 export default {
   async fetch(request, env) {
-    const ALLOWED_ORIGIN = "https://seunghwan-p.github.io";
-
     const origin = request.headers.get("Origin");
     if (origin !== ALLOWED_ORIGIN) {
       return new Response("Forbidden", { status: 403 });
     }
-
-    const corsHeaders = {
-      "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization, TypeSafe-Danger-Zone-Images, X-Access-Pin, X-Verify-Only",
-    };
 
     // 브라우저의 OPTIONS 프리플라이트 요청 허용 (405 방지)
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: corsHeaders });
     }
 
+    const url = new URL(request.url);
+    const pathname = url.pathname;
+
+    // ---- 계정·프로젝트·파일 라우터 ----
+    if (pathname.startsWith("/auth/")) {
+      return await handleAuth(request, env, url);
+    }
+    if (pathname === "/projects" || pathname.startsWith("/projects/")) {
+      return await handleProjects(request, env, url);
+    }
+    if (pathname === "/api" || pathname.startsWith("/api/")) {
+      return jsonResponse({ error: "Unauthorized: 로그인이 필요합니다." }, 401);
+    }
+
+    // 아래 AI 엔드포인트는 POST만 허용 (기존 동작 유지)
     if (request.method !== "POST") {
       return new Response("Method Not Allowed", { status: 405, headers: corsHeaders });
     }
 
-    // 접속 비밀번호(ACCESS_PIN) 시크릿이 설정되어 있으면 헤더 검증
-    if (env.ACCESS_PIN) {
-      const pin = request.headers.get("X-Access-Pin") || "";
-      if (pin !== env.ACCESS_PIN) {
-        return new Response(JSON.stringify({ error: "Unauthorized: Invalid access PIN" }), {
-          status: 401,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
-      }
+    // AI 엔드포인트 인증: Bearer 세션 토큰 또는 기존 X-Access-Pin 중 하나면 통과
+    const aiScope = await resolveAiScope(request, env);
+    if (!aiScope.authorized) {
+      return jsonResponse({ error: "Unauthorized: Invalid access PIN" }, 401);
     }
+    const aiUser = aiScope.user;
 
     // 잠금 화면 전용 비밀번호 확인 요청 (API 크레딧 소모 없음)
     if (request.headers.get("X-Verify-Only") === "true") {
-      return new Response(JSON.stringify({ ok: true, pinConfigured: Boolean(env.ACCESS_PIN) }), {
-        status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return jsonResponse({ ok: true, pinConfigured: Boolean(env.ACCESS_PIN) }, 200);
     }
-
-    const url = new URL(request.url);
 
     // 공통 Claude 이미지 판독 호출 헬퍼 (JSON 응답 파싱 포함, effort 기본값 사용)
     const callClaudeJson = async ({ model, maxTokens, img, prompt }) => {
@@ -128,23 +837,18 @@ export default {
     };
 
     // 휴대전화 번호 2단계 판독 엔드포인트 (1차 Haiku 5.5 -> 불확실 시 2차 Sonnet 5.6)
-    if (url.pathname === "/read-phone") {
+    if (pathname === "/read-phone") {
       if (!env.ANTHROPIC_API_KEY) {
-        return new Response(JSON.stringify({ error: "Worker에 ANTHROPIC_API_KEY 시크릿이 설정되어 있지 않습니다." }), {
-          status: 503,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonResponse({ error: "Worker에 ANTHROPIC_API_KEY 시크릿이 설정되어 있지 않습니다." }, 503);
       }
 
       try {
         const reqData = await request.json();
-        const img = reqData && reqData.image;
-        if (!img || !img.data) {
-          return new Response(JSON.stringify({ error: "이미지 데이터가 필요합니다." }), {
-            status: 400,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          });
+        const resolved = await resolveAiImage(env, reqData, aiUser);
+        if (!resolved.image) {
+          return jsonResponse({ error: resolved.error || "이미지 데이터가 필요합니다." }, resolved.status || 400);
         }
+        const img = resolved.image;
         const hintLine = reqData.hint ? `\n추가 힌트: ${String(reqData.hint).slice(0, 200)}` : "";
         // 선택적 강제 모델(재판독 버튼용). 화이트리스트 외 값은 무시하고 기존 1차 Haiku 5.5 → 2차 Sonnet 5.6 흐름을 유지한다.
         const FORCE_MODEL_WHITELIST = ["claude-sonnet-5-6"];
@@ -191,10 +895,7 @@ export default {
         } catch (haikuErr) {
           // Haiku 응답 JSON 파싱 실패 등에서는 Sonnet으로 폴백 시도, API 4xx/5xx는 그대로 반환 가능하되 500 계열은 폴백
           if (haikuErr.status && haikuErr.status < 500) {
-            return new Response(JSON.stringify({ error: haikuErr.message, detail: haikuErr.detail }), {
-              status: haikuErr.status,
-              headers: { ...corsHeaders, "Content-Type": "application/json" },
-            });
+            return jsonResponse({ error: haikuErr.message, detail: haikuErr.detail }, haikuErr.status);
           }
           needEscalate = true;
         }
@@ -212,50 +913,36 @@ export default {
             escalated = true;
           } catch (sonnetErr) {
             if (!result) {
-              return new Response(JSON.stringify({ error: sonnetErr.message, detail: sonnetErr.detail }), {
-                status: sonnetErr.status || 500,
-                headers: { ...corsHeaders, "Content-Type": "application/json" },
-              });
+              return jsonResponse({ error: sonnetErr.message, detail: sonnetErr.detail }, sonnetErr.status || 500);
             }
           }
         }
 
-        return new Response(JSON.stringify({
+        return jsonResponse({
           ok: true,
           phone: result.phone,
           confidence: result.confidence,
           model: usedModel,
           escalated,
-        }), {
-          status: 200,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        }, 200);
       } catch (err) {
-        return new Response(JSON.stringify({ error: `휴대전화 판독 실패: ${err.message}` }), {
-          status: 500,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonResponse({ error: `휴대전화 판독 실패: ${err.message}` }, 500);
       }
     }
 
     // 주관식 손글씨 2단계 판독 엔드포인트 (1차 Haiku 5.5 -> 불확실 시 2차 Sonnet 5.6)
-    if (url.pathname === "/read-text") {
+    if (pathname === "/read-text") {
       if (!env.ANTHROPIC_API_KEY) {
-        return new Response(JSON.stringify({ error: "Worker에 ANTHROPIC_API_KEY 시크릿이 설정되어 있지 않습니다." }), {
-          status: 503,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonResponse({ error: "Worker에 ANTHROPIC_API_KEY 시크릿이 설정되어 있지 않습니다." }, 503);
       }
 
       try {
         const reqData = await request.json();
-        const img = reqData && reqData.image;
-        if (!img || !img.data) {
-          return new Response(JSON.stringify({ error: "이미지 데이터가 필요합니다." }), {
-            status: 400,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          });
+        const resolved = await resolveAiImage(env, reqData, aiUser);
+        if (!resolved.image) {
+          return jsonResponse({ error: resolved.error || "이미지 데이터가 필요합니다." }, resolved.status || 400);
         }
+        const img = resolved.image;
         const titleLine = reqData.title ? `\n문항: ${String(reqData.title).slice(0, 200)}` : "";
         const hintLine = reqData.hint ? `\n추가 힌트: ${String(reqData.hint).slice(0, 200)}` : "";
         // 선택적 강제 모델(재판독 버튼용). 화이트리스트 외 값은 무시하고 기존 1차 Haiku 5.5 → 2차 Sonnet 5.6 흐름을 유지한다.
@@ -303,10 +990,7 @@ export default {
           }
         } catch (haikuErr) {
           if (haikuErr.status && haikuErr.status < 500) {
-            return new Response(JSON.stringify({ error: haikuErr.message, detail: haikuErr.detail }), {
-              status: haikuErr.status,
-              headers: { ...corsHeaders, "Content-Type": "application/json" },
-            });
+            return jsonResponse({ error: haikuErr.message, detail: haikuErr.detail }, haikuErr.status);
           }
           needEscalate = true;
         }
@@ -324,60 +1008,57 @@ export default {
             escalated = true;
           } catch (sonnetErr) {
             if (!result) {
-              return new Response(JSON.stringify({ error: sonnetErr.message, detail: sonnetErr.detail }), {
-                status: sonnetErr.status || 500,
-                headers: { ...corsHeaders, "Content-Type": "application/json" },
-              });
+              return jsonResponse({ error: sonnetErr.message, detail: sonnetErr.detail }, sonnetErr.status || 500);
             }
           }
         }
 
-        return new Response(JSON.stringify({
+        return jsonResponse({
           ok: true,
           text: result.text,
           confidence: result.confidence,
           model: usedModel,
           escalated,
-        }), {
-          status: 200,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        }, 200);
       } catch (err) {
-        return new Response(JSON.stringify({ error: `주관식 판독 실패: ${err.message}` }), {
-          status: 500,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonResponse({ error: `주관식 판독 실패: ${err.message}` }, 500);
       }
     }
 
     // Claude Sonnet 5.6 기반 설문 템플릿 자동 생성 엔드포인트
-    if (url.pathname === "/extract-template") {
+    if (pathname === "/extract-template") {
       if (!env.ANTHROPIC_API_KEY) {
-        return new Response(JSON.stringify({ error: "Worker에 ANTHROPIC_API_KEY 시크릿이 설정되어 있지 않습니다." }), {
-          status: 503,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonResponse({ error: "Worker에 ANTHROPIC_API_KEY 시크릿이 설정되어 있지 않습니다." }, 503);
       }
 
       try {
         const reqData = await request.json();
         const pages = Array.isArray(reqData.pages) ? reqData.pages : [];
         if (pages.length === 0 || pages.length > 40) {
-          return new Response(JSON.stringify({ error: "1~40페이지 범위의 설문지 이미지를 전달해 주세요." }), {
-            status: 400,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          });
+          return jsonResponse({ error: "1~40페이지 범위의 설문지 이미지를 전달해 주세요." }, 400);
         }
 
         const contentBlocks = [];
         for (const p of pages) {
+          let pageImg = null;
+          if (p && p.data) {
+            pageImg = { media_type: p.media_type || "image/jpeg", data: p.data };
+          } else if (p && p.fileId && p.projectId) {
+            const loaded = await loadR2ImageForUser(env, aiUser, p.projectId, p.fileId);
+            if (!loaded.image) {
+              return jsonResponse({ error: loaded.error || "페이지 이미지를 찾을 수 없습니다." }, loaded.status || 404);
+            }
+            pageImg = loaded.image;
+          } else {
+            return jsonResponse({ error: "페이지 이미지 데이터가 필요합니다." }, 400);
+          }
           contentBlocks.push({ type: "text", text: `=== 페이지 ${p.page} ===` });
           contentBlocks.push({
             type: "image",
             source: {
               type: "base64",
-              media_type: p.media_type || "image/jpeg",
-              data: p.data,
+              media_type: pageImg.media_type || "image/jpeg",
+              data: pageImg.data,
             },
           });
         }
@@ -449,10 +1130,7 @@ export default {
 
         const claudeText = await claudeResp.text();
         if (!claudeResp.ok) {
-          return new Response(JSON.stringify({ error: `Claude API 오류 (${claudeResp.status})`, detail: claudeText }), {
-            status: claudeResp.status,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          });
+          return jsonResponse({ error: `Claude API 오류 (${claudeResp.status})`, detail: claudeText }, claudeResp.status);
         }
 
         const claudeData = JSON.parse(claudeText);
@@ -477,47 +1155,33 @@ export default {
             }
           });
         }
-        return new Response(JSON.stringify({
+        return jsonResponse({
           ok: true,
           model: claudeData.model || "claude-sonnet-5-6",
           usage: claudeData.usage || null,
           template: templateObj,
-        }), {
-          status: 200,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        }, 200);
       } catch (err) {
-        return new Response(JSON.stringify({ error: `템플릿 추출 실패: ${err.message}` }), {
-          status: err.isTimeout ? 504 : 500,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonResponse({ error: `템플릿 추출 실패: ${err.message}` }, err.isTimeout ? 504 : 500);
       }
     }
 
     // 객관식 교차검증 엔드포인트 (claude-haiku-5-5 고정, 2차 Sonnet 에스컬레이션 없음)
-    if (url.pathname === "/verify-choices") {
+    if (pathname === "/verify-choices") {
       if (!env.ANTHROPIC_API_KEY) {
-        return new Response(JSON.stringify({ ok: false, error: "Worker에 ANTHROPIC_API_KEY 시크릿이 설정되어 있지 않습니다." }), {
-          status: 503,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonResponse({ ok: false, error: "Worker에 ANTHROPIC_API_KEY 시크릿이 설정되어 있지 않습니다." }, 503);
       }
 
       try {
         const reqData = await request.json();
-        const img = reqData && reqData.image;
-        if (!img || !img.data) {
-          return new Response(JSON.stringify({ ok: false, error: "이미지 데이터가 필요합니다." }), {
-            status: 400,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          });
+        const resolved = await resolveAiImage(env, reqData, aiUser);
+        if (!resolved.image) {
+          return jsonResponse({ ok: false, error: resolved.error || "이미지 데이터가 필요합니다." }, resolved.status || 400);
         }
+        const img = resolved.image;
         const questions = Array.isArray(reqData.questions) ? reqData.questions : [];
         if (questions.length === 0 || questions.length > 30) {
-          return new Response(JSON.stringify({ ok: false, error: "1~30개 범위의 객관식 문항을 전달해 주세요." }), {
-            status: 400,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          });
+          return jsonResponse({ ok: false, error: "1~30개 범위의 객관식 문항을 전달해 주세요." }, 400);
         }
 
         const sanitizedQuestions = questions.map((q) => ({
@@ -553,30 +1217,52 @@ export default {
           answers[q.id] = { value, confidence };
         }
 
-        return new Response(JSON.stringify({
+        return jsonResponse({
           ok: true,
           model: claudeRes.model || "claude-haiku-5-5",
           answers,
           usage: claudeRes.usage || null,
-        }), {
-          status: 200,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        }, 200);
       } catch (err) {
         const status = err && err.isTimeout ? 504 : (err && err.status && err.status >= 400 ? 502 : 500);
         const payload = { ok: false, error: `객관식 검증 실패: ${err.message}` };
         if (err && err.detail) payload.detail = err.detail;
-        return new Response(JSON.stringify(payload), {
-          status,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonResponse(payload, status);
       }
     }
 
-    // 기본 경로: TypeSafe System One API 프록시
-    const body = await request.text();
+    // 기본 경로: TypeSafe System One API 프록시 (fileId 가 오면 R2 에서 이미지를 꺼내 data_base64 로 채워 전달)
+    let body = await request.text();
 
     try {
+      if (body) {
+        let parsedBody = null;
+        try {
+          parsedBody = JSON.parse(body);
+        } catch (e) {
+          parsedBody = null;
+        }
+        if (parsedBody && typeof parsedBody === "object" && parsedBody.fileId && parsedBody.projectId) {
+          const loaded = await loadR2ImageForUser(env, aiUser, parsedBody.projectId, parsedBody.fileId);
+          if (!loaded.image) {
+            return jsonResponse({ error: loaded.error || "요청한 파일을 찾을 수 없습니다." }, loaded.status || 404);
+          }
+          const assets = parsedBody.assets && typeof parsedBody.assets === "object" ? parsedBody.assets : null;
+          if (assets) {
+            for (const key of Object.keys(assets)) {
+              const asset = assets[key];
+              if (asset && typeof asset === "object" && asset.type === "image" && !asset.data_base64) {
+                asset.format = asset.format || "jpeg";
+                asset.data_base64 = loaded.image.data;
+              }
+            }
+          }
+          delete parsedBody.fileId;
+          delete parsedBody.projectId;
+          body = JSON.stringify(parsedBody);
+        }
+      }
+
       const apiResponse = await fetch("https://api.typesafe.ai/v1/systemone", {
         method: "POST",
         headers: {
@@ -596,10 +1282,7 @@ export default {
         },
       });
     } catch (err) {
-      return new Response(JSON.stringify({ error: err.message }), {
-        status: 500,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return jsonResponse({ error: err.message }, 500);
     }
   },
 };

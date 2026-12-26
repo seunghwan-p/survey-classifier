@@ -1,3 +1,12 @@
 name = "survey-classifier"
 main = "worker.js"
 compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "survey-classifier-db"
+database_id = "3b90061d-1b52-42f8-b7c1-d76e48aa1c43"
+
+[[r2_buckets]]
+binding = "IMAGES_BUCKET"
+bucket_name = "survey-classifier-images"

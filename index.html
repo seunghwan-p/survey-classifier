@@ -93,11 +93,45 @@
         </div>
         <div>
           <h2 class="text-base font-bold text-slate-900">Jev Survey Classifier</h2>
-          <p class="text-xs text-slate-500">접속 비밀번호를 입력해 주세요</p>
+          <p id="lockSubtitle" class="text-xs text-slate-500">아이디로 로그인해 주세요</p>
         </div>
       </div>
 
-      <form onsubmit="submitLockPin(event)" class="space-y-3">
+      <div class="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-xl mb-4">
+        <button type="button" id="lockTabLogin" onclick="setLockTab('login')" class="py-1.5 text-xs font-semibold rounded-lg bg-white text-slate-900 shadow-sm">로그인</button>
+        <button type="button" id="lockTabRegister" onclick="setLockTab('register')" class="py-1.5 text-xs font-semibold rounded-lg text-slate-500 hover:text-slate-800">회원가입 (초대코드)</button>
+      </div>
+
+      <form id="loginForm" onsubmit="submitLogin(event)" class="space-y-3">
+        <div>
+          <input type="text" id="loginUsernameInput" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="아이디" class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600" />
+        </div>
+        <div>
+          <input type="password" id="loginPasswordInput" autocomplete="current-password" placeholder="비밀번호" class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 font-mono" />
+        </div>
+        <p id="loginErrorMsg" class="hidden text-xs font-medium text-rose-600"></p>
+        <button type="submit" id="loginSubmitBtn" class="w-full py-2.5 px-4 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold transition-colors shadow-sm flex items-center justify-center gap-2">
+          <span>로그인</span>
+        </button>
+      </form>
+
+      <form id="registerForm" onsubmit="submitRegister(event)" class="hidden space-y-3">
+        <div>
+          <input type="text" id="registerUsernameInput" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="아이디 (영문 소문자·숫자 3~32자)" class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600" />
+        </div>
+        <div>
+          <input type="password" id="registerPasswordInput" autocomplete="new-password" placeholder="비밀번호 (6자 이상)" class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 font-mono" />
+        </div>
+        <div>
+          <input type="text" id="registerInviteInput" autocapitalize="characters" spellcheck="false" placeholder="초대코드 (예: SC-XXXX-XXXX)" class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 font-mono" />
+        </div>
+        <p id="registerErrorMsg" class="hidden text-xs font-medium text-rose-600"></p>
+        <button type="submit" id="registerSubmitBtn" class="w-full py-2.5 px-4 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold transition-colors shadow-sm flex items-center justify-center gap-2">
+          <span>회원가입</span>
+        </button>
+      </form>
+
+      <form id="pinForm" onsubmit="submitLockPin(event)" class="hidden space-y-3">
         <div>
           <input type="password" id="lockPinInput" autocomplete="current-password" placeholder="비밀번호 입력" class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 font-mono" autofocus />
         </div>
@@ -106,7 +140,81 @@
           <span>잠금 해제</span>
         </button>
       </form>
-      <p class="text-[11px] text-slate-400 mt-4 leading-relaxed">한 번 인증하면 이 브라우저에서는 다음 접속 시 자동으로 통과됩니다.</p>
+      <div class="mt-4 flex items-center justify-between">
+        <button type="button" id="showPinFormBtn" onclick="setLockTab('pin')" class="text-[11px] text-slate-400 hover:text-slate-600 underline">기존 비밀번호(PIN)로 열기</button>
+        <button type="button" id="backToLoginBtn" onclick="setLockTab('login')" class="hidden text-[11px] text-slate-400 hover:text-slate-600 underline">← 로그인으로</button>
+      </div>
+      <p class="text-[11px] text-slate-400 mt-3 leading-relaxed">한 번 로그인하면 이 브라우저에서는 다음 접속 시 자동으로 통과됩니다.</p>
+    </div>
+  </div>
+
+  <!-- Project Name Modal (새 프로젝트 / 이름 변경) -->
+  <div id="projectModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm" onclick="if(event.target === this) closeProjectModal()">
+    <div class="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-sm overflow-hidden fade-in">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <h3 id="projectModalTitle" class="text-base font-bold text-slate-900">새 프로젝트</h3>
+        <button type="button" onclick="closeProjectModal()" class="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <form id="projectNameForm" onsubmit="submitProjectModal(event)" class="p-5 space-y-4">
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1.5">프로젝트 이름</label>
+          <input type="text" id="projectNameInput" maxlength="100" placeholder="예: 2027 상반기 만족도 설문" class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600" />
+          <p id="projectErrorMsg" class="hidden text-xs font-medium text-rose-600 mt-1.5"></p>
+        </div>
+        <div class="flex items-center justify-end gap-2">
+          <button type="button" onclick="closeProjectModal()" class="px-3.5 py-2 text-xs font-semibold text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50">취소</button>
+          <button type="submit" id="projectModalSubmitBtn" class="px-4 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-lg">저장</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Confirm Modal -->
+  <div id="confirmModal" class="hidden fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm" onclick="if(event.target === this) closeConfirmModal(false)">
+    <div class="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-sm overflow-hidden fade-in">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center gap-2">
+        <i data-lucide="alert-triangle" class="w-4 h-4 text-rose-500"></i>
+        <h3 id="confirmModalTitle" class="text-sm font-bold text-slate-900">확인</h3>
+      </div>
+      <p id="confirmModalMessage" class="px-5 py-4 text-xs text-slate-600 leading-relaxed whitespace-pre-line"></p>
+      <div class="px-5 pb-5 flex items-center justify-end gap-2">
+        <button type="button" onclick="closeConfirmModal(false)" class="px-3.5 py-2 text-xs font-semibold text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50">취소</button>
+        <button type="button" id="confirmModalOkBtn" onclick="closeConfirmModal(true)" class="px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg">삭제</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin Invite Codes Modal -->
+  <div id="inviteCodesModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm" onclick="if(event.target === this) closeInviteCodesModal()">
+    <div class="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden fade-in">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <i data-lucide="ticket" class="w-4 h-4 text-amber-600"></i>
+          <h3 class="text-base font-bold text-slate-900">초대코드 관리</h3>
+        </div>
+        <button type="button" onclick="closeInviteCodesModal()" class="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div class="p-5 space-y-4">
+        <form onsubmit="submitCreateInviteCode(event)" class="space-y-2.5 bg-slate-50 border border-slate-200/80 rounded-xl p-3.5">
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-600 mb-1">사용 횟수</label>
+              <input type="number" id="inviteMaxUsesInput" min="1" max="100" value="1" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-brand-600" />
+            </div>
+            <div class="col-span-2">
+              <label class="block text-[11px] font-semibold text-slate-600 mb-1">메모 (선택)</label>
+              <input type="text" id="inviteNoteInput" maxlength="200" placeholder="예: 팀원 A" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-brand-600" />
+            </div>
+          </div>
+          <button type="submit" id="inviteCreateBtn" class="w-full py-2 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-lg transition-colors">새 초대코드 생성</button>
+        </form>
+        <p id="inviteNewCodeMsg" class="hidden text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 font-mono"></p>
+        <div id="inviteCodesList" class="space-y-1.5 max-h-56 overflow-y-auto pr-1"></div>
+      </div>
     </div>
   </div>
 
@@ -143,6 +251,24 @@
       </div>
     </div>
   </header>
+
+  <!-- Account Project Bar (로그인 시에만 표시) -->
+  <div id="projectBar" class="hidden bg-white/90 border-b border-slate-200/70">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-10 flex items-center justify-between gap-2 text-xs">
+      <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
+        <span class="text-[11px] font-semibold text-slate-400 shrink-0">프로젝트</span>
+        <select id="projectSelect" onchange="onProjectSelectChange(this.value)" class="max-w-[150px] sm:max-w-[220px] text-xs font-semibold text-slate-800 bg-white border border-slate-200 rounded-lg px-2 py-1 focus:outline-none focus:border-brand-500"></select>
+        <button type="button" onclick="openProjectModal('new')" class="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-brand-700 bg-brand-50 border border-brand-200 rounded-lg hover:bg-brand-100 transition-colors whitespace-nowrap">+ 새 프로젝트</button>
+        <button type="button" onclick="openProjectModal('rename')" class="hidden sm:inline-flex items-center px-2 py-1 text-[11px] font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap">이름 변경</button>
+        <button type="button" onclick="deleteActiveProject()" class="hidden sm:inline-flex items-center px-2 py-1 text-[11px] font-medium text-rose-600 bg-white border border-rose-200 rounded-lg hover:bg-rose-50 transition-colors whitespace-nowrap">삭제</button>
+      </div>
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <span id="accountLabel" class="hidden sm:inline text-[11px] text-slate-500 max-w-[160px] truncate"></span>
+        <button type="button" id="inviteCodesBtn" onclick="openInviteCodesModal()" class="hidden inline-flex items-center px-2 py-1 text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 transition-colors whitespace-nowrap">초대코드</button>
+        <button type="button" onclick="logoutAccount()" class="inline-flex items-center px-2 py-1 text-[11px] font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap">로그아웃</button>
+      </div>
+    </div>
+  </div>
 
   <!-- Main Single Workspace -->
   <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
@@ -895,9 +1021,10 @@
       },
       questions: JSON.parse(JSON.stringify(DEFAULT_QUESTIONS)),
       skipRules: [], // { id, sourceQuestionId, operator: 'equals'|'not_equals', triggerValue, targetType: 'page'|'question', targets: [], label, enabled, note }
-      files: [],    // { id, name, size, dataUrl, rotation: 0|90|180|270, respondentId?, pageNum?, isSample, sampleMeta? }
+      files: [],    // { id, serverFileId?, r2?, name, size, dataUrl, rotation: 0|90|180|270, respondentId?, pageNum?, isSample, sampleMeta? }
       groups: [],   // { respondentId, pages: [{ pageNum, file }], missingPages: [] }
       results: [],  // { respondentId, pageCount, expectedPages, missingPages, pagesMap: { [pageNum]: file }, answers: { [qid]: { value, confidence } }, status, memo }
+      haikuSummary: null,
       filter: 'all',
       reviewIndex: -1,
       reviewPage: 1,
@@ -1346,7 +1473,7 @@
       const firstGroup = state.groups?.[0];
       const realFiles = (firstGroup?.pages || [])
         .map(p => p?.file)
-        .filter(f => f && !f.isBlankPlaceholder && f.dataUrl);
+        .filter(f => f && !f.isBlankPlaceholder && (f.dataUrl || f.serverFileId));
       if (!realFiles.length) {
         showToast('먼저 스캔 PDF나 이미지를 올려 첫 번째 묶음을 만들어 주세요.', 'error');
         return;
@@ -1364,6 +1491,12 @@
         const targetFiles = realFiles.slice(0, 40);
         const pages = [];
         for (const f of targetFiles) {
+          const r2Ref = (typeof scR2RefForFile === 'function') ? scR2RefForFile(f) : null;
+          if (r2Ref) {
+            pages.push({ page: pages.length + 1, projectId: r2Ref.projectId, fileId: r2Ref.fileId });
+            continue;
+          }
+          if (!f.dataUrl && typeof scEnsureFileDataUrl === 'function') await scEnsureFileDataUrl(f);
           const { format, base64Data } = await prepareImageForApi(f.dataUrl, 1280, f.rotation, f.preprocessed === true);
           pages.push({
             page: pages.length + 1,
@@ -1388,6 +1521,7 @@
       const baseEndpoint = (state.settings.apiEndpoint || 'https://survey-classifier.hseung0131.workers.dev').replace(/\/+$/, '');
       const headers = { 'Content-Type': 'application/json' };
       if (state.settings.accessPin) headers['X-Access-Pin'] = state.settings.accessPin;
+      if (typeof scAuthToken !== 'undefined' && scAuthToken) headers['Authorization'] = `Bearer ${scAuthToken}`;
 
       const pageResults = new Array(pages.length);
       let nextIdx = 0;
@@ -1967,6 +2101,8 @@
 
       if (imgFiles.length) {
         const loadedImgs = await Promise.all(imgFiles.map(file => readImageFileForUpload(file)));
+        // 로그인 상태 + 활성 프로젝트가 있으면 R2로 바이너리 직접 업로드 (serverFileId 부여)
+        if (typeof scUploadFilesToProject === 'function') await scUploadFilesToProject(loadedImgs);
         state.files.push(...loadedImgs);
       }
 
@@ -1985,6 +2121,7 @@
         banner.classList.remove('hidden');
 
         let totalPdfPages = 0;
+        const pdfUploadedRecords = [];
         for (const pdfFile of pdfFiles) {
           const baseName = pdfFile.name.replace(/\.pdf$/i, '');
           const arrayBuffer = await pdfFile.arrayBuffer();
@@ -2024,6 +2161,7 @@
             };
             if (processed) fileRecord.preprocessed = true;
             state.files.push(fileRecord);
+            pdfUploadedRecords.push(fileRecord);
 
             page.cleanup();
             canvas.width = 0;
@@ -2039,6 +2177,7 @@
           await pdfDoc.destroy();
         }
         banner.classList.add('hidden');
+        if (typeof scUploadFilesToProject === 'function') await scUploadFilesToProject(pdfUploadedRecords);
         regroupFiles();
         saveFilesToIndexedDB();
         saveMetaToLocal();
@@ -2049,6 +2188,7 @@
       regroupFiles();
       saveFilesToIndexedDB();
       saveMetaToLocal();
+      if (typeof scHydratePreviewImgs === 'function') scHydratePreviewImgs(document.getElementById('groupsContainer'));
       showToast(`${imgFiles.length}장의 이미지가 그룹핑되었습니다.`, 'success');
     }
 
@@ -2206,7 +2346,9 @@
     function removeUploadedPage(fileId) {
       const idx = state.files.findIndex(f => f.id === fileId);
       if (idx === -1) return;
+      const removed = state.files[idx];
       state.files.splice(idx, 1);
+      if (removed && removed.serverFileId && typeof scDeleteServerFile === 'function') scDeleteServerFile(removed.serverFileId);
       regroupFiles();
       saveFilesToIndexedDB();
       if (selectedInspectGroupIdx !== null && selectedInspectGroupIdx >= state.groups.length) {
@@ -2248,7 +2390,7 @@
                 <span class="text-[10px] font-normal text-slate-400 truncate max-w-[70px]">${escapeHtml(p.file.name)}</span>
               </div>
               <div class="aspect-[3/4] rounded-lg overflow-hidden border border-slate-200 bg-white">
-                <img src="${p.file.dataUrl}" alt="${p.pageNum}p" class="w-full h-full object-cover object-top" />
+                <img src="${p.file.dataUrl || ''}"${p.file.serverFileId && !p.file.dataUrl ? ` data-r2-file-id="${p.file.id}"` : ''} alt="${p.pageNum}p" class="w-full h-full object-cover object-top" />
               </div>
               <div class="grid grid-cols-1 gap-1">
                 <button onclick="insertBlankPageBefore('${p.file.id}')" class="w-full py-1 text-[10px] font-semibold text-brand-700 bg-brand-50 border border-brand-200 rounded-lg hover:bg-brand-100 transition-colors">+ 앞에 빈 페이지</button>
@@ -2272,7 +2414,7 @@
           ? `<div class="aspect-[3/4] rounded-lg bg-slate-100 flex items-center justify-center text-xs text-slate-400">없음</div>`
           : firstPage.file.isBlankPlaceholder
             ? `<div class="aspect-[3/4] rounded-lg bg-rose-50 border border-dashed border-rose-300 flex items-center justify-center text-xs font-semibold text-rose-600">1p 누락 칸</div>`
-            : `<div class="aspect-[3/4] rounded-lg overflow-hidden border border-slate-200 bg-white"><img src="${firstPage.file.dataUrl}" alt="${escapeHtml(g.respondentId)} 1p" class="w-full h-full object-cover object-top" /></div>`;
+            : `<div class="aspect-[3/4] rounded-lg overflow-hidden border border-slate-200 bg-white"><img src="${firstPage.file.dataUrl || ''}"${firstPage.file.serverFileId && !firstPage.file.dataUrl ? ` data-r2-file-id="${firstPage.file.id}"` : ''} alt="${escapeHtml(g.respondentId)} 1p" class="w-full h-full object-cover object-top" /></div>`;
 
         return `
           <div onclick="selectInspectGroup(${idx})" class="cursor-pointer bg-white border ${isSelected ? 'border-brand-600 ring-2 ring-brand-500/20' : isMissing ? 'border-rose-300' : 'border-slate-200'} rounded-xl p-2.5 shadow-sm hover:border-brand-400 transition-all flex flex-col gap-2">
@@ -2285,6 +2427,10 @@
           </div>
         `;
       }).join('');
+      if (typeof scHydratePreviewImgs === 'function') {
+        scHydratePreviewImgs(detailPages);
+        scHydratePreviewImgs(gridContainer);
+      }
       lucide.createIcons();
     }
 
@@ -2292,11 +2438,13 @@
       const f = state.files.find(item => item.id === fileId);
       if (!f) return;
       f.rotation = ((f.rotation || 0) + 90) % 360;
+      if (f.serverFileId && typeof scPatchServerFile === 'function') scPatchServerFile(f.serverFileId, { rotation: f.rotation });
       renderGroups();
       saveFilesToIndexedDB();
     }
 
     async function clearAllFiles() {
+      const serverFileIds = state.files.filter(f => f && f.serverFileId).map(f => f.serverFileId);
       state.files = [];
       state.groups = [];
       state.results = [];
@@ -2305,6 +2453,7 @@
       await clearPersistedFiles();
       await clearPersistedState();
       await saveMetaToLocal();
+      if (serverFileIds.length && typeof scDeleteServerFiles === 'function') await scDeleteServerFiles(serverFileIds);
       showToast('업로드 파일과 분류 결과가 초기화되었습니다.', 'info');
     }
 
@@ -2853,20 +3002,40 @@
 
     // ---- Real API Call for One Page (with retry) ----
     async function callJevApiSingle(file, pageNum, qsList, maxRetries = 3) {
-      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1568, file.rotation, file.preprocessed === true);
       const assetKey = `survey_page_${pageNum}`;
-      const payload = {
-        model: state.settings.model,
-        state: { page: assetKey },
-        assets: {
-          [assetKey]: {
-            type: 'image',
-            format,
-            data_base64: base64Data,
+      // 로그인 + R2 업로드 파일이면 이미지 바이트 대신 { projectId, fileId } 만 보낸다.
+      const r2Ref = (typeof scR2RefForFile === 'function') ? scR2RefForFile(file) : null;
+      let payload;
+      if (r2Ref) {
+        payload = {
+          model: state.settings.model,
+          state: { page: assetKey },
+          assets: {
+            [assetKey]: {
+              type: 'image',
+              format: 'jpeg',
+            },
           },
-        },
-        questions: buildQuestionsPayloadForPage(pageNum, qsList),
-      };
+          projectId: r2Ref.projectId,
+          fileId: r2Ref.fileId,
+          questions: buildQuestionsPayloadForPage(pageNum, qsList),
+        };
+      } else {
+        if (!file.dataUrl && typeof scEnsureFileDataUrl === 'function') await scEnsureFileDataUrl(file);
+        const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1568, file.rotation, file.preprocessed === true);
+        payload = {
+          model: state.settings.model,
+          state: { page: assetKey },
+          assets: {
+            [assetKey]: {
+              type: 'image',
+              format,
+              data_base64: base64Data,
+            },
+          },
+          questions: buildQuestionsPayloadForPage(pageNum, qsList),
+        };
+      }
 
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
         try {
@@ -2878,9 +3047,13 @@
               ...(state.settings.accessPin && state.settings.accessPin.trim()
                 ? { 'X-Access-Pin': state.settings.accessPin.trim() }
                 : {}),
-              ...(state.settings.apiKey && state.settings.apiKey.trim()
-                ? { 'Authorization': `Bearer ${state.settings.apiKey.trim()}` }
-                : {}),
+              ...(r2Ref && typeof scAuthToken !== 'undefined' && scAuthToken
+                ? { 'Authorization': `Bearer ${scAuthToken}` }
+                : (state.settings.apiKey && state.settings.apiKey.trim()
+                  ? { 'Authorization': `Bearer ${state.settings.apiKey.trim()}` }
+                  : (typeof scAuthToken !== 'undefined' && scAuthToken
+                    ? { 'Authorization': `Bearer ${scAuthToken}` }
+                    : {}))),
             },
             body: JSON.stringify(payload),
             signal: AbortSignal.timeout(45000),
@@ -2921,7 +3094,15 @@
     async function callClaudeReadPhone(file, hint = '', forceModel = '') {
       const endpoint = (state.settings.apiEndpoint || '').trim().replace(/\/+$/, '');
       if (!endpoint || endpoint === 'https://api.typesafe.ai/v1/classify') return null;
-      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1568, file.rotation, file.preprocessed === true);
+      const r2Ref = (typeof scR2RefForFile === 'function') ? scR2RefForFile(file) : null;
+      let imageField;
+      if (r2Ref) {
+        imageField = { projectId: r2Ref.projectId, fileId: r2Ref.fileId };
+      } else {
+        if (!file.dataUrl && typeof scEnsureFileDataUrl === 'function') await scEnsureFileDataUrl(file);
+        const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1568, file.rotation, file.preprocessed === true);
+        imageField = { image: { media_type: `image/${format || 'jpeg'}`, data: base64Data } };
+      }
       const res = await fetch(`${endpoint}/read-phone`, {
         method: 'POST',
         headers: {
@@ -2929,9 +3110,10 @@
           ...(state.settings.accessPin && state.settings.accessPin.trim()
             ? { 'X-Access-Pin': state.settings.accessPin.trim() }
             : {}),
+          ...(typeof scAuthToken !== 'undefined' && scAuthToken ? { 'Authorization': `Bearer ${scAuthToken}` } : {}),
         },
         body: JSON.stringify({
-          image: { media_type: `image/${format || 'jpeg'}`, data: base64Data },
+          ...imageField,
           hint,
           ...(forceModel ? { forceModel } : {}),
         }),
@@ -2949,7 +3131,15 @@
     async function callClaudeReadText(file, title = '', hint = '', forceModel = '') {
       const endpoint = (state.settings.apiEndpoint || '').trim().replace(/\/+$/, '');
       if (!endpoint || endpoint === 'https://api.typesafe.ai/v1/classify') return null;
-      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1568, file.rotation, file.preprocessed === true);
+      const r2Ref = (typeof scR2RefForFile === 'function') ? scR2RefForFile(file) : null;
+      let imageField;
+      if (r2Ref) {
+        imageField = { projectId: r2Ref.projectId, fileId: r2Ref.fileId };
+      } else {
+        if (!file.dataUrl && typeof scEnsureFileDataUrl === 'function') await scEnsureFileDataUrl(file);
+        const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1568, file.rotation, file.preprocessed === true);
+        imageField = { image: { media_type: `image/${format || 'jpeg'}`, data: base64Data } };
+      }
       const res = await fetch(`${endpoint}/read-text`, {
         method: 'POST',
         headers: {
@@ -2957,9 +3147,10 @@
           ...(state.settings.accessPin && state.settings.accessPin.trim()
             ? { 'X-Access-Pin': state.settings.accessPin.trim() }
             : {}),
+          ...(typeof scAuthToken !== 'undefined' && scAuthToken ? { 'Authorization': `Bearer ${scAuthToken}` } : {}),
         },
         body: JSON.stringify({
-          image: { media_type: `image/${format || 'jpeg'}`, data: base64Data },
+          ...imageField,
           title,
           hint,
           ...(forceModel ? { forceModel } : {}),
@@ -2985,9 +3176,17 @@
     async function callClaudeVerifyChoices(file, pageQuestions) {
       const endpoint = (state.settings.apiEndpoint || '').trim().replace(/\/+$/, '');
       if (!endpoint || endpoint === 'https://api.typesafe.ai/v1/classify') return null;
-      if (!file || !file.dataUrl) return null;
+      if (!file || (!file.dataUrl && !file.serverFileId)) return null;
       try {
-        const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1568, file.rotation, file.preprocessed === true);
+        const r2Ref = (typeof scR2RefForFile === 'function') ? scR2RefForFile(file) : null;
+        let imageField;
+        if (r2Ref) {
+          imageField = { projectId: r2Ref.projectId, fileId: r2Ref.fileId };
+        } else {
+          if (!file.dataUrl && typeof scEnsureFileDataUrl === 'function') await scEnsureFileDataUrl(file);
+          const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1568, file.rotation, file.preprocessed === true);
+          imageField = { image: { media_type: 'image/' + (format || 'jpeg'), data: base64Data } };
+        }
         const res = await fetch(`${endpoint}/verify-choices`, {
           method: 'POST',
           headers: {
@@ -2995,9 +3194,10 @@
             ...(state.settings.accessPin && state.settings.accessPin.trim()
               ? { 'X-Access-Pin': state.settings.accessPin.trim() }
               : {}),
+            ...(typeof scAuthToken !== 'undefined' && scAuthToken ? { 'Authorization': `Bearer ${scAuthToken}` } : {}),
           },
           body: JSON.stringify({
-            image: { media_type: 'image/' + (format || 'jpeg'), data: base64Data },
+            ...imageField,
             questions: (pageQuestions || []).map(q => ({
               id: q.id,
               title: q.title,
@@ -3068,7 +3268,7 @@
           if (!ans) return;
           if (!(ans.needsReview === true || isQuestionNeedsReview(q, ans))) return;
           const file = r.pagesMap ? r.pagesMap[q.page] : null;
-          if (!file || file.isBlankPlaceholder || !file.dataUrl) return;
+          if (!file || file.isBlankPlaceholder || (!file.dataUrl && !file.serverFileId)) return;
           if (!byPage.has(q.page)) byPage.set(q.page, { result: r, page: q.page, file, questions: [] });
           byPage.get(q.page).questions.push(q);
         });
@@ -4294,7 +4494,7 @@
 
       const pageNum = q.page;
       const file = r.pagesMap ? r.pagesMap[pageNum] : null;
-      if (!file || file.isBlankPlaceholder || !file.dataUrl) {
+      if (!file || file.isBlankPlaceholder || (!file.dataUrl && !file.serverFileId)) {
         showToast('원본 페이지 이미지가 없어 재판독할 수 없습니다.', 'warning');
         return;
       }
@@ -4425,7 +4625,18 @@
       if (file && !file.isBlankPlaceholder) {
         img.classList.remove('hidden');
         missingBox.classList.add('hidden');
-        img.src = file.dataUrl;
+        if (file.dataUrl) {
+          img.src = file.dataUrl;
+        } else if (typeof scEnsurePreviewUrl === 'function' && file.serverFileId) {
+          img.src = '';
+          const targetFile = file;
+          const pageToken = state.reviewPage;
+          scEnsurePreviewUrl(targetFile).then(url => {
+            if (url && state.results[state.reviewIndex] === r && state.reviewPage === pageToken && r.pagesMap[state.reviewPage] === targetFile) img.src = url;
+          });
+        } else {
+          img.src = file.dataUrl;
+        }
         img.style.transform = `rotate(${file.rotation || 0}deg)`;
       } else {
         img.classList.add('hidden');
@@ -4477,7 +4688,7 @@
                   : `<span class="inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-semibold leading-none whitespace-nowrap bg-indigo-50 text-indigo-700 border-indigo-200" title="Haiku 5.5 교차검증 불일치">Haiku: ${escapeHtml(ans.haikuValue)} (불일치)</span>`)
               : '');
         const qFile = r.pagesMap ? r.pagesMap[q.page] : null;
-        const canReread = Boolean(qFile && !qFile.isBlankPlaceholder && qFile.dataUrl);
+        const canReread = Boolean(qFile && !qFile.isBlankPlaceholder && (qFile.dataUrl || qFile.serverFileId));
         const isRereading = (typeof rereadingQuestionIds !== 'undefined') && rereadingQuestionIds.has(q.id);
         const rereadDisabled = isRereading || !canReread;
         const rereadCls = rereadDisabled
@@ -4928,6 +5139,8 @@
         return Promise.resolve(false);
       }
       appStateSaveChain = appStateSaveChain.then(() => persistStateSnapshot(snapshot));
+      // 로그인 상태면 서버 프로젝트에도 디바운스 자동 저장(1.5초)
+      try { if (typeof scScheduleProjectSave === 'function') scScheduleProjectSave(); } catch (e) {}
       return appStateSaveChain;
     }
 
@@ -5084,7 +5297,813 @@
       await initAuthLock();
     }
 
+    // ---- Account / Project / R2 (초대코드 로그인 · 다중 프로젝트 · R2 이미지) ----
+    const AUTH_TOKEN_KEY = 'sc_auth_token';
+    const AUTH_USER_KEY = 'sc_auth_user';
+    const ACTIVE_PROJECT_KEY = 'sc_active_project';
+    const SC_PREVIEW_CACHE_MAX = 64;
+    let scAuthToken = '';
+    let scAuthUser = null;
+    let scUsage = null;
+    let scProjects = [];
+    let scActiveProjectId = '';
+    let scApplyingProject = false;
+    let scProjectSaveTimer = null;
+    let scProjectSavePending = false;
+    const scPreviewCache = new Map(); // key: projectId:fileId -> objectURL (LRU 64)
+
+    function scLoadAuthStorage() {
+      try {
+        scAuthToken = localStorage.getItem(AUTH_TOKEN_KEY) || '';
+        scAuthUser = JSON.parse(localStorage.getItem(AUTH_USER_KEY) || 'null');
+      } catch (e) {
+        scAuthToken = '';
+        scAuthUser = null;
+      }
+    }
+
+    function scSaveAuthStorage() {
+      try {
+        if (scAuthToken) localStorage.setItem(AUTH_TOKEN_KEY, scAuthToken); else localStorage.removeItem(AUTH_TOKEN_KEY);
+        if (scAuthUser) localStorage.setItem(AUTH_USER_KEY, JSON.stringify(scAuthUser)); else localStorage.removeItem(AUTH_USER_KEY);
+      } catch (e) {}
+    }
+
+    function scClearAuthStorage() {
+      scAuthToken = '';
+      scAuthUser = null;
+      scUsage = null;
+      scSaveAuthStorage();
+    }
+
+    function scApiBase() {
+      return (state.settings.apiEndpoint || 'https://survey-classifier.hseung0131.workers.dev').trim().replace(/\/+$/, '');
+    }
+
+    async function scApiFetch(path, opts = {}) {
+      const headers = Object.assign({}, opts.headers || {});
+      if (scAuthToken) headers['Authorization'] = `Bearer ${scAuthToken}`;
+      return await fetch(scApiBase() + path, { ...opts, headers });
+    }
+
+    function scSanitizedSettings() {
+      const s = Object.assign({}, state.settings || {});
+      delete s.apiKey;
+      delete s.accessPin;
+      s.totalPages = state.totalPages;
+      s.groupingMode = state.groupingMode;
+      return s;
+    }
+
+    function scCompactResults() {
+      return (state.results || []).map(r => ({
+        respondentId: r.respondentId,
+        pageCount: r.pageCount,
+        expectedPages: r.expectedPages,
+        missingPages: r.missingPages,
+        answers: r.answers,
+        status: r.status,
+        memo: r.memo || '',
+      }));
+    }
+
+    function scBuildProjectPatch() {
+      return {
+        settings: scSanitizedSettings(),
+        questions: state.questions,
+        skipRules: state.skipRules || [],
+        results: scCompactResults(),
+        haikuSummary: state.haikuSummary || null,
+      };
+    }
+
+    function scScheduleProjectSave() {
+      if (!scAuthToken || !scActiveProjectId || scApplyingProject) return;
+      scProjectSavePending = true;
+      if (scProjectSaveTimer) clearTimeout(scProjectSaveTimer);
+      scProjectSaveTimer = setTimeout(() => {
+        scProjectSaveTimer = null;
+        scFlushProjectSave();
+      }, 1500);
+    }
+
+    async function scFlushProjectSave() {
+      if (scProjectSaveTimer) {
+        clearTimeout(scProjectSaveTimer);
+        scProjectSaveTimer = null;
+      }
+      if (!scAuthToken || !scActiveProjectId) return;
+      if (!scProjectSavePending) return;
+      scProjectSavePending = false;
+      const pid = scActiveProjectId;
+      try {
+        const res = await fetch(`${scApiBase()}/projects/${encodeURIComponent(pid)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${scAuthToken}` },
+          body: JSON.stringify(scBuildProjectPatch()),
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const item = (scProjects || []).find(p => p.id === pid);
+        if (item) item.updatedAt = new Date().toISOString();
+      } catch (e) {
+        scProjectSavePending = true;
+        showToast('프로젝트 서버 저장에 실패했습니다. (로컬에는 저장됨)', 'warning');
+      }
+    }
+
+    // 페이지 이탈 시 남은 자동 저장을 keepalive로 흘려보낸다.
+    function scFlushProjectSaveOnUnload() {
+      if (!scAuthToken || !scActiveProjectId || !scProjectSavePending) return;
+      scProjectSavePending = false;
+      try {
+        fetch(`${scApiBase()}/projects/${encodeURIComponent(scActiveProjectId)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${scAuthToken}` },
+          body: JSON.stringify(scBuildProjectPatch()),
+          keepalive: true,
+        }).catch(() => {});
+      } catch (e) {}
+    }
+    if (typeof window !== 'undefined' && window.addEventListener) {
+      window.addEventListener('pagehide', () => {
+        try { scFlushProjectSaveOnUnload(); } catch (e) {}
+      });
+    }
+
+    // R2에 올라간(preprocessed·회전 0) 파일이면 AI 엔드포인트에 이미지 대신 { projectId, fileId } 만 보낸다.
+    function scR2RefForFile(file) {
+      if (!file || !file.serverFileId) return null;
+      if (!scAuthToken || !scActiveProjectId) return null;
+      const ep = (state.settings.apiEndpoint || '').trim();
+      if (!ep || ep.replace(/\/+$/, '') === 'https://api.typesafe.ai/v1/classify') return null;
+      const rot = ((Number(file.rotation) || 0) % 360 + 360) % 360;
+      if (rot !== 0) return null;
+      if (file.preprocessed !== true) return null;
+      return { projectId: scActiveProjectId, fileId: file.serverFileId };
+    }
+
+    async function scPatchServerFile(fileId, patch) {
+      if (!fileId || !scAuthToken || !scActiveProjectId) return;
+      try {
+        await fetch(`${scApiBase()}/projects/${encodeURIComponent(scActiveProjectId)}/files/${encodeURIComponent(fileId)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${scAuthToken}` },
+          body: JSON.stringify(patch || {}),
+        });
+      } catch (e) {
+        console.warn('R2 file patch failed:', e);
+      }
+    }
+
+    // R2에서만 있는 파일(서버 복원 뒤)을 AI 폴백 경로에서 쓸 수 있게 dataUrl 로 읽어 둔다.
+    async function scEnsureFileDataUrl(file) {
+      if (!file) return '';
+      if (file.dataUrl) return file.dataUrl;
+      if (!file.serverFileId || !scActiveProjectId || !scAuthToken) return '';
+      if (file._dataUrlPromise) return file._dataUrlPromise;
+      const pid = scActiveProjectId;
+      const token = scAuthToken;
+      file._dataUrlPromise = (async () => {
+        try {
+          const res = await fetch(`${scApiBase()}/projects/${encodeURIComponent(pid)}/files/${encodeURIComponent(file.serverFileId)}`, {
+            headers: { 'Authorization': `Bearer ${token}` },
+          });
+          if (!res.ok) return '';
+          const blob = await res.blob();
+          const url = await new Promise((resolve, reject) => {
+            const fr = new FileReader();
+            fr.onload = () => resolve(fr.result);
+            fr.onerror = () => reject(fr.error);
+            fr.readAsDataURL(blob);
+          });
+          file.dataUrl = url;
+          return url;
+        } catch (e) {
+          return '';
+        } finally {
+          file._dataUrlPromise = null;
+        }
+      })();
+      return file._dataUrlPromise;
+    }
+
+    function scDataUrlToBlob(dataUrl) {
+      const parts = String(dataUrl || '').split(',');
+      if (parts.length < 2) return null;
+      const m = /^data:([^;]+);base64$/i.exec(parts[0]);
+      const mime = m ? m[1] : 'image/jpeg';
+      const bin = atob(parts[1]);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new Blob([bytes], { type: mime });
+    }
+
+    async function scUploadFileRecord(file) {
+      if (!scAuthToken || !scActiveProjectId) return false;
+      if (!file || file.isBlankPlaceholder || file.serverFileId || !file.dataUrl) return false;
+      const blob = scDataUrlToBlob(file.dataUrl);
+      if (!blob || !blob.size) return false;
+      const parsed = parseFilename(file.name || 'page.jpg');
+      try {
+        const res = await fetch(`${scApiBase()}/projects/${encodeURIComponent(scActiveProjectId)}/files`, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${scAuthToken}`,
+            'Content-Type': blob.type || 'image/jpeg',
+            'X-File-Name': encodeURIComponent(file.name || 'page.jpg'),
+            'X-File-Rotation': String(Number(file.rotation) || 0),
+            'X-Preprocessed': file.preprocessed === true ? '1' : '0',
+            'X-Respondent-Id': encodeURIComponent(parsed.respondentId || ''),
+            'X-Page-Num': String(parsed.pageNum || ''),
+          },
+          body: blob,
+        });
+        if (res.status === 413) {
+          showToast('저장 공간 한도(9GB)를 초과해 이 파일은 R2에 올리지 못했습니다. (브라우저 직접 전송으로 계속)', 'warning');
+          return false;
+        }
+        if (!res.ok) return false;
+        const data = await res.json().catch(() => null);
+        if (!data || !data.file || !data.file.id) return false;
+        file.serverFileId = data.file.id;
+        file.r2 = true;
+        return true;
+      } catch (e) {
+        console.warn('R2 upload failed:', e);
+        return false;
+      }
+    }
+
+    async function scUploadFilesToProject(records) {
+      if (!scAuthToken || !scActiveProjectId) return;
+      const targets = (records || []).filter(f => f && !f.isBlankPlaceholder && !f.serverFileId && f.dataUrl);
+      if (!targets.length) return;
+      let nextIdx = 0;
+      const workers = Array.from({ length: Math.min(4, targets.length) }, async () => {
+        while (nextIdx < targets.length) {
+          const idx = nextIdx++;
+          await scUploadFileRecord(targets[idx]);
+        }
+      });
+      await Promise.all(workers);
+      const okCount = targets.filter(f => f.serverFileId).length;
+      if (okCount < targets.length) {
+        showToast(`R2 업로드 ${okCount}/${targets.length}장 완료 — 실패한 파일은 브라우저에서 직접 전송됩니다.`, 'warning');
+      }
+      scScheduleProjectSave();
+    }
+
+    async function scDeleteServerFile(fileId) {
+      if (!fileId || !scAuthToken || !scActiveProjectId) return;
+      try {
+        await fetch(`${scApiBase()}/projects/${encodeURIComponent(scActiveProjectId)}/files/${encodeURIComponent(fileId)}`, {
+          method: 'DELETE',
+          headers: { 'Authorization': `Bearer ${scAuthToken}` },
+        });
+        const key = scActiveProjectId + ':' + fileId;
+        if (scPreviewCache.has(key)) {
+          const u = scPreviewCache.get(key);
+          scPreviewCache.delete(key);
+          try { URL.revokeObjectURL(u); } catch (e) {}
+        }
+      } catch (e) {
+        console.warn('R2 delete failed:', e);
+      }
+    }
+
+    async function scDeleteServerFiles(ids) {
+      for (const id of (ids || [])) await scDeleteServerFile(id);
+    }
+
+    async function scEnsurePreviewUrl(file) {
+      if (!file) return '';
+      if (file.dataUrl) return file.dataUrl;
+      if (!file.serverFileId || !scActiveProjectId || !scAuthToken) return '';
+      const key = scActiveProjectId + ':' + file.serverFileId;
+      if (scPreviewCache.has(key)) {
+        const hit = scPreviewCache.get(key);
+        scPreviewCache.delete(key);
+        scPreviewCache.set(key, hit);
+        return hit;
+      }
+      if (file._previewPromise) return file._previewPromise;
+      const pid = scActiveProjectId;
+      const token = scAuthToken;
+      file._previewPromise = (async () => {
+        try {
+          const res = await fetch(`${scApiBase()}/projects/${encodeURIComponent(pid)}/files/${encodeURIComponent(file.serverFileId)}`, {
+            headers: { 'Authorization': `Bearer ${token}` },
+          });
+          if (!res.ok) return '';
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          scPreviewCache.set(key, url);
+          while (scPreviewCache.size > SC_PREVIEW_CACHE_MAX) {
+            const oldestKey = scPreviewCache.keys().next().value;
+            const old = scPreviewCache.get(oldestKey);
+            scPreviewCache.delete(oldestKey);
+            try { URL.revokeObjectURL(old); } catch (e) {}
+          }
+          return url;
+        } catch (e) {
+          return '';
+        } finally {
+          file._previewPromise = null;
+        }
+      })();
+      return file._previewPromise;
+    }
+
+    function scHydratePreviewImgs(rootEl) {
+      if (!rootEl || typeof rootEl.querySelectorAll !== 'function') return;
+      const imgs = rootEl.querySelectorAll('img[data-r2-file-id]');
+      Array.from(imgs).forEach(img => {
+        const fid = img.getAttribute('data-r2-file-id');
+        img.removeAttribute('data-r2-file-id');
+        const file = (state.files || []).find(f => f.id === fid);
+        if (!file) return;
+        scEnsurePreviewUrl(file).then(url => { if (url) img.src = url; });
+      });
+    }
+
+    function scRenderProjectBar() {
+      const bar = document.getElementById('projectBar');
+      if (bar) bar.classList.toggle('hidden', !scAuthToken);
+      const sel = document.getElementById('projectSelect');
+      if (sel) {
+        sel.innerHTML = (scProjects || []).map(p => `<option value="${escapeHtml(p.id)}"${p.id === scActiveProjectId ? ' selected' : ''}>${escapeHtml(p.name)}</option>`).join('');
+        if (scActiveProjectId) sel.value = scActiveProjectId;
+      }
+      const acc = document.getElementById('accountLabel');
+      if (acc) {
+        const p = (scProjects || []).find(x => x.id === scActiveProjectId);
+        const base = scAuthUser ? `${scAuthUser.username}${scAuthUser.role === 'admin' ? ' (관리자)' : ''}` : '';
+        acc.textContent = p ? `${base} · ${p.fileCount || 0}장` : base;
+      }
+      const invBtn = document.getElementById('inviteCodesBtn');
+      if (invBtn) invBtn.classList.toggle('hidden', !(scAuthUser && scAuthUser.role === 'admin'));
+    }
+
+    function scApplyProjectData(data) {
+      const p = data.project || {};
+      scApplyingProject = true;
+      try {
+        const srvSettingsRaw = Object.assign({}, p.settings || {});
+        const srvTotalPages = typeof srvSettingsRaw.totalPages === 'number' ? srvSettingsRaw.totalPages : null;
+        const srvGroupingMode = (srvSettingsRaw.groupingMode === 'filename' || srvSettingsRaw.groupingMode === 'fixed') ? srvSettingsRaw.groupingMode : null;
+        const srvSettings = Object.assign({}, srvSettingsRaw);
+        delete srvSettings.apiKey;
+        delete srvSettings.accessPin;
+        delete srvSettings.totalPages;
+        delete srvSettings.groupingMode;
+        const prevSettings = state.settings || {};
+        const mergedSettings = Object.assign({}, prevSettings, srvSettings);
+        mergedSettings.apiKey = prevSettings.apiKey || '';
+        mergedSettings.accessPin = prevSettings.accessPin || '';
+        state.settings = mergedSettings;
+        if (srvTotalPages !== null && srvTotalPages >= 1 && srvTotalPages <= 40) state.totalPages = srvTotalPages;
+        if (srvGroupingMode) state.groupingMode = srvGroupingMode;
+        if (Array.isArray(p.questions) && p.questions.length) {
+          state.questions = p.questions.map(q => (q && typeof q === 'object' && q.allowBlank !== undefined ? { ...q, allowBlank: Boolean(q.allowBlank) } : q));
+        }
+        state.skipRules = normalizeSkipRules(Array.isArray(p.skipRules) ? p.skipRules : []);
+        state.results = Array.isArray(p.results) ? p.results : [];
+        state.haikuSummary = p.haikuSummary || null;
+        scPreviewCache.forEach(u => { try { URL.revokeObjectURL(u); } catch (e) {} });
+        scPreviewCache.clear();
+        state.files = (data.files || []).map(f => ({
+          id: 'sf_' + f.id,
+          serverFileId: f.id,
+          r2: true,
+          name: f.name,
+          size: formatBytes(Number(f.sizeBytes) || 0),
+          dataUrl: '',
+          rotation: Number(f.rotation) || 0,
+          preprocessed: f.preprocessed === undefined ? true : (Number(f.preprocessed) !== 0),
+          ...(f.respondentId ? { respondentId: f.respondentId } : {}),
+          ...(f.pageNum != null ? { pageNum: f.pageNum } : {}),
+          isSample: false,
+        }));
+        syncTotalPagesUI();
+        renderTotalPagesDropdown();
+        renderGroupingModeDropdown();
+        renderQuestions();
+        renderSkipRules();
+        updateGroupingModeUI();
+        regroupFiles();
+        const groupById = new Map(state.groups.map(g => [g.respondentId, g]));
+        state.results.forEach(r => {
+          const g = groupById.get(r.respondentId);
+          const pm = {};
+          if (g) g.pages.forEach(pg => { pm[pg.pageNum] = pg.file; });
+          r.pagesMap = pm;
+        });
+        renderDashboard();
+        updateHeaderTemplateSummary();
+      } finally {
+        scApplyingProject = false;
+      }
+    }
+
+    async function scLoadProjects() {
+      try {
+        const res = await scApiFetch('/projects', { method: 'GET' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        scProjects = Array.isArray(data.projects) ? data.projects : [];
+      } catch (e) {
+        console.warn('project list load failed:', e);
+        scProjects = [];
+        showToast('프로젝트 목록을 불러오지 못했습니다.', 'warning');
+      }
+      scRenderProjectBar();
+    }
+
+    async function scSelectProject(pid, opts = {}) {
+      if (!pid) return;
+      if (!opts.skipFlush && scActiveProjectId && scActiveProjectId !== pid) {
+        await scFlushProjectSave();
+      }
+      scActiveProjectId = pid;
+      try { localStorage.setItem(ACTIVE_PROJECT_KEY, pid); } catch (e) {}
+      try {
+        const res = await scApiFetch(`/projects/${encodeURIComponent(pid)}`, { method: 'GET' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        scApplyProjectData(data);
+        saveMetaToLocal();
+        saveFilesToIndexedDB();
+      } catch (e) {
+        console.warn('project load failed:', e);
+        showToast('프로젝트를 불러오지 못했습니다.', 'error');
+      }
+      scRenderProjectBar();
+      if (window.lucide) lucide.createIcons();
+    }
+
+    async function scCreateProject(name, opts = {}) {
+      const adopt = Boolean(opts && opts.adoptCurrentState);
+      const body = {
+        name,
+        settings: scSanitizedSettings(),
+        questions: adopt ? state.questions : JSON.parse(JSON.stringify(DEFAULT_QUESTIONS)),
+        skipRules: adopt ? (state.skipRules || []) : [],
+      };
+      try {
+        const res = await scApiFetch('/projects', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        const project = data.project;
+        scProjects.unshift({ id: project.id, name: project.name, createdAt: project.createdAt, updatedAt: project.updatedAt, fileCount: 0, totalBytes: 0, resultCount: 0 });
+        if (adopt) {
+          // 지금까지의 로컬 작업(양식·파일·결과)을 새 프로젝트로 그대로 올린다.
+          scActiveProjectId = project.id;
+          try { localStorage.setItem(ACTIVE_PROJECT_KEY, project.id); } catch (e) {}
+          await scUploadFilesToProject(state.files || []);
+          scProjectSavePending = true;
+          await scFlushProjectSave();
+          await scSelectProject(project.id, { skipFlush: true });
+        } else {
+          if (scActiveProjectId) await scFlushProjectSave();
+          state.files = [];
+          state.groups = [];
+          state.results = [];
+          state.haikuSummary = null;
+          state.totalPages = 3;
+          state.questions = JSON.parse(JSON.stringify(DEFAULT_QUESTIONS));
+          state.skipRules = [];
+          scActiveProjectId = '';
+          await scSelectProject(project.id, { skipFlush: true });
+        }
+        showToast(`프로젝트 "${project.name}"이(가) 만들어졌습니다.`, 'success');
+        return project;
+      } catch (e) {
+        console.warn('project create failed:', e);
+        showToast('프로젝트를 만들지 못했습니다.', 'error');
+        return null;
+      }
+    }
+
+    async function onProjectSelectChange(pid) {
+      if (!pid || pid === scActiveProjectId) return;
+      await scSelectProject(pid);
+    }
+
+    // ---- Confirm Modal ----
+    let scConfirmCallback = null;
+    function openConfirmModal(title, message, okLabel, onOk) {
+      document.getElementById('confirmModalTitle').textContent = title || '확인';
+      document.getElementById('confirmModalMessage').textContent = message || '';
+      document.getElementById('confirmModalOkBtn').textContent = okLabel || '확인';
+      scConfirmCallback = typeof onOk === 'function' ? onOk : null;
+      document.getElementById('confirmModal').classList.remove('hidden');
+    }
+    function closeConfirmModal(ok) {
+      document.getElementById('confirmModal').classList.add('hidden');
+      const cb = scConfirmCallback;
+      scConfirmCallback = null;
+      if (ok && cb) cb();
+    }
+
+    function deleteActiveProject() {
+      const p = (scProjects || []).find(x => x.id === scActiveProjectId);
+      if (!p) return;
+      openConfirmModal(
+        '프로젝트 삭제',
+        `"${p.name}" 프로젝트와 업로드된 이미지 ${p.fileCount || 0}장(R2)을 모두 삭제합니다.\n이 작업은 되돌릴 수 없습니다.`,
+        '삭제',
+        async () => {
+          try {
+            const res = await scApiFetch(`/projects/${encodeURIComponent(p.id)}`, { method: 'DELETE' });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            scProjects = scProjects.filter(x => x.id !== p.id);
+            scActiveProjectId = '';
+            showToast('프로젝트가 삭제되었습니다.', 'info');
+            if (scProjects.length) {
+              await scSelectProject(scProjects[0].id, { skipFlush: true });
+            } else {
+              await scCreateProject('내 프로젝트');
+            }
+          } catch (e) {
+            showToast('프로젝트를 삭제하지 못했습니다.', 'error');
+          }
+          scRenderProjectBar();
+        }
+      );
+    }
+
+    // ---- Project Name Modal ----
+    let scProjectModalMode = 'new';
+    function openProjectModal(mode) {
+      if (!scAuthToken) return;
+      scProjectModalMode = mode === 'rename' ? 'rename' : 'new';
+      const titleEl = document.getElementById('projectModalTitle');
+      const input = document.getElementById('projectNameInput');
+      const err = document.getElementById('projectErrorMsg');
+      err.classList.add('hidden');
+      titleEl.textContent = scProjectModalMode === 'rename' ? '프로젝트 이름 변경' : '새 프로젝트';
+      const cur = (scProjects || []).find(x => x.id === scActiveProjectId);
+      input.value = scProjectModalMode === 'rename' && cur ? cur.name : '';
+      document.getElementById('projectModalSubmitBtn').textContent = scProjectModalMode === 'rename' ? '변경' : '만들기';
+      document.getElementById('projectModal').classList.remove('hidden');
+      setTimeout(() => input.focus(), 30);
+    }
+    function closeProjectModal() {
+      document.getElementById('projectModal').classList.add('hidden');
+    }
+    async function submitProjectModal(e) {
+      e.preventDefault();
+      const input = document.getElementById('projectNameInput');
+      const err = document.getElementById('projectErrorMsg');
+      const name = input.value.trim();
+      if (!name) {
+        err.textContent = '프로젝트 이름을 입력해 주세요.';
+        err.classList.remove('hidden');
+        return;
+      }
+      err.classList.add('hidden');
+      const btn = document.getElementById('projectModalSubmitBtn');
+      btn.disabled = true;
+      try {
+        if (scProjectModalMode === 'rename') {
+          const cur = (scProjects || []).find(x => x.id === scActiveProjectId);
+          if (!cur) return;
+          const res = await scApiFetch(`/projects/${encodeURIComponent(cur.id)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name }),
+          });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          cur.name = name;
+          scRenderProjectBar();
+          showToast('프로젝트 이름을 변경했습니다.', 'success');
+        } else {
+          if (scActiveProjectId) await scFlushProjectSave();
+          await scCreateProject(name);
+        }
+        closeProjectModal();
+      } catch (eo) {
+        err.textContent = '저장하지 못했습니다. 잠시 후 다시 시도해 주세요.';
+        err.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    // ---- Admin Invite Codes ----
+    function openInviteCodesModal() {
+      if (!scAuthUser || scAuthUser.role !== 'admin') return;
+      document.getElementById('inviteNewCodeMsg').classList.add('hidden');
+      document.getElementById('inviteCodesModal').classList.remove('hidden');
+      scLoadInviteCodes();
+    }
+    function closeInviteCodesModal() {
+      document.getElementById('inviteCodesModal').classList.add('hidden');
+    }
+    async function scLoadInviteCodes() {
+      const listEl = document.getElementById('inviteCodesList');
+      try {
+        const res = await scApiFetch('/auth/invite-codes', { method: 'GET' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        const codes = data.codes || [];
+        if (!codes.length) {
+          listEl.innerHTML = '<p class="text-xs text-slate-400">발급된 초대코드가 없습니다.</p>';
+          return;
+        }
+        listEl.innerHTML = codes.map(c => `
+          <div class="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200/80 rounded-lg px-3 py-2">
+            <div class="min-w-0">
+              <p class="text-xs font-bold font-mono text-slate-900">${escapeHtml(c.code)}</p>
+              <p class="text-[11px] text-slate-500 truncate">${c.uses}/${c.maxUses}회 · ${escapeHtml(c.note || '메모 없음')}${c.expiresAt ? ` · ~${escapeHtml(String(c.expiresAt).slice(0, 10))}` : ''}</p>
+            </div>
+            <span class="text-[11px] font-semibold ${c.uses >= c.maxUses ? 'text-rose-600' : 'text-emerald-700'} shrink-0">${c.uses >= c.maxUses ? '소진' : '사용 가능'}</span>
+          </div>
+        `).join('');
+      } catch (e) {
+        listEl.innerHTML = '<p class="text-xs text-rose-600">초대코드 목록을 불러오지 못했습니다.</p>';
+      }
+    }
+    async function submitCreateInviteCode(e) {
+      e.preventDefault();
+      const btn = document.getElementById('inviteCreateBtn');
+      const maxUses = parseInt(document.getElementById('inviteMaxUsesInput').value, 10) || 1;
+      const note = document.getElementById('inviteNoteInput').value.trim();
+      btn.disabled = true;
+      try {
+        const res = await scApiFetch('/auth/invite-codes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ maxUses, note }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.code) throw new Error(data.error || ('HTTP ' + res.status));
+        const msg = document.getElementById('inviteNewCodeMsg');
+        msg.textContent = `새 초대코드: ${data.code.code} (${data.code.maxUses}회)`;
+        msg.classList.remove('hidden');
+        document.getElementById('inviteNoteInput').value = '';
+        scLoadInviteCodes();
+      } catch (e) {
+        showToast('초대코드를 만들지 못했습니다: ' + e.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
     // ---- Lock Screen Auth ----
+    function setLockTab(tab) {
+      const isLogin = tab === 'login';
+      const isReg = tab === 'register';
+      const isPin = tab === 'pin';
+      const loginForm = document.getElementById('loginForm');
+      const regForm = document.getElementById('registerForm');
+      const pinForm = document.getElementById('pinForm');
+      if (loginForm) loginForm.classList.toggle('hidden', !isLogin);
+      if (regForm) regForm.classList.toggle('hidden', !isReg);
+      if (pinForm) pinForm.classList.toggle('hidden', !isPin);
+      const tabLogin = document.getElementById('lockTabLogin');
+      const tabReg = document.getElementById('lockTabRegister');
+      const tabsWrap = tabLogin ? tabLogin.parentElement : null;
+      if (tabsWrap) tabsWrap.classList.toggle('hidden', isPin);
+      if (tabLogin) tabLogin.className = isLogin ? 'py-1.5 text-xs font-semibold rounded-lg bg-white text-slate-900 shadow-sm' : 'py-1.5 text-xs font-semibold rounded-lg text-slate-500 hover:text-slate-800';
+      if (tabReg) tabReg.className = isReg ? 'py-1.5 text-xs font-semibold rounded-lg bg-white text-slate-900 shadow-sm' : 'py-1.5 text-xs font-semibold rounded-lg text-slate-500 hover:text-slate-800';
+      const showPinBtn = document.getElementById('showPinFormBtn');
+      const backBtn = document.getElementById('backToLoginBtn');
+      if (showPinBtn) showPinBtn.classList.toggle('hidden', isPin);
+      if (backBtn) backBtn.classList.toggle('hidden', !isPin);
+      const sub = document.getElementById('lockSubtitle');
+      if (sub) sub.textContent = isLogin ? '아이디로 로그인해 주세요' : isReg ? '초대코드로 회원가입' : '접속 비밀번호를 입력해 주세요';
+      setTimeout(() => {
+        const focusId = isLogin ? 'loginUsernameInput' : isReg ? 'registerUsernameInput' : 'lockPinInput';
+        const el = document.getElementById(focusId);
+        if (el) el.focus();
+      }, 30);
+    }
+
+    async function submitLogin(e) {
+      e.preventDefault();
+      const usernameEl = document.getElementById('loginUsernameInput');
+      const passwordEl = document.getElementById('loginPasswordInput');
+      const errEl = document.getElementById('loginErrorMsg');
+      const btn = document.getElementById('loginSubmitBtn');
+      const username = usernameEl.value.trim().toLowerCase();
+      const password = passwordEl.value;
+      errEl.classList.add('hidden');
+      if (!username || !password) {
+        errEl.textContent = '아이디와 비밀번호를 입력해 주세요.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      btn.disabled = true;
+      try {
+        const res = await fetch(`${scApiBase()}/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.token) throw new Error(data.error || ('HTTP ' + res.status));
+        scAuthToken = data.token;
+        scAuthUser = data.user || { username, role: 'user' };
+        scSaveAuthStorage();
+        passwordEl.value = '';
+        await scAfterLogin();
+      } catch (err) {
+        errEl.textContent = err.message || '로그인에 실패했습니다.';
+        errEl.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function submitRegister(e) {
+      e.preventDefault();
+      const usernameEl = document.getElementById('registerUsernameInput');
+      const passwordEl = document.getElementById('registerPasswordInput');
+      const inviteEl = document.getElementById('registerInviteInput');
+      const errEl = document.getElementById('registerErrorMsg');
+      const btn = document.getElementById('registerSubmitBtn');
+      const username = usernameEl.value.trim().toLowerCase();
+      const password = passwordEl.value;
+      const inviteCode = inviteEl.value.trim().toUpperCase();
+      errEl.classList.add('hidden');
+      if (!username || !password || !inviteCode) {
+        errEl.textContent = '아이디·비밀번호·초대코드를 모두 입력해 주세요.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      btn.disabled = true;
+      try {
+        const res = await fetch(`${scApiBase()}/auth/register`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password, inviteCode }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.token) throw new Error(data.error || ('HTTP ' + res.status));
+        scAuthToken = data.token;
+        scAuthUser = data.user || { username, role: 'user' };
+        scSaveAuthStorage();
+        passwordEl.value = '';
+        inviteEl.value = '';
+        showToast(data.user && data.user.role === 'admin' ? '가입 완료! 관리자 계정으로 로그인되었습니다.' : '가입 완료!', 'success');
+        await scAfterLogin();
+      } catch (err) {
+        errEl.textContent = err.message || '회원가입에 실패했습니다.';
+        errEl.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function scAfterLogin() {
+      unlockAppUI();
+      scRenderProjectBar();
+      await scLoadProjects();
+      if (!scProjects.length) {
+        const hasLocalWork = (state.files || []).some(f => f && f.dataUrl) || (state.results || []).length > 0
+          || JSON.stringify(state.questions || []) !== JSON.stringify(DEFAULT_QUESTIONS);
+        await scCreateProject('내 프로젝트', { adoptCurrentState: hasLocalWork });
+      } else {
+        let pid = '';
+        try { pid = localStorage.getItem(ACTIVE_PROJECT_KEY) || ''; } catch (e) {}
+        if (!scProjects.some(p => p.id === pid)) pid = scProjects[0].id;
+        await scSelectProject(pid, { skipFlush: true });
+      }
+      scRenderProjectBar();
+    }
+
+    async function logoutAccount() {
+      try { await scFlushProjectSave(); } catch (e) {}
+      try {
+        if (scAuthToken) {
+          await fetch(`${scApiBase()}/auth/logout`, { method: 'POST', headers: { 'Authorization': `Bearer ${scAuthToken}` } });
+        }
+      } catch (e) {}
+      scClearAuthStorage();
+      scProjects = [];
+      scActiveProjectId = '';
+      try { localStorage.removeItem(ACTIVE_PROJECT_KEY); } catch (e) {}
+      scPreviewCache.forEach(u => { try { URL.revokeObjectURL(u); } catch (e) {} });
+      scPreviewCache.clear();
+      state.files = [];
+      state.groups = [];
+      state.results = [];
+      state.haikuSummary = null;
+      renderGroups();
+      renderDashboard();
+      await clearPersistedFiles();
+      await clearPersistedState();
+      scRenderProjectBar();
+      showToast('로그아웃되었습니다.', 'info');
+      setLockTab('login');
+      document.getElementById('lockScreenOverlay').classList.remove('hidden');
+    }
+
     async function verifyPinWithWorker(pin) {
       const endpoint = (state.settings.apiEndpoint || '').trim();
       if (!endpoint || endpoint === 'https://api.typesafe.ai/v1/classify') {
@@ -5113,28 +6132,48 @@
     function lockApp() {
       document.getElementById('lockPinInput').value = '';
       document.getElementById('lockErrorMsg').classList.add('hidden');
+      setLockTab('login');
       document.getElementById('lockScreenOverlay').classList.remove('hidden');
-      setTimeout(() => document.getElementById('lockPinInput').focus(), 50);
     }
 
     async function initAuthLock() {
-      const savedPin = (state.settings.accessPin || '').trim();
-      if (!savedPin) {
-        setTimeout(() => document.getElementById('lockPinInput').focus(), 50);
-        return;
+      scLoadAuthStorage();
+      if (scAuthToken) {
+        // 저장된 세션 토큰으로 자동 로그인 시도
+        try {
+          const res = await scApiFetch('/auth/me', { method: 'GET' });
+          if (res.ok) {
+            const data = await res.json();
+            if (data && data.user) scAuthUser = data.user;
+            scUsage = data && data.usage ? data.usage : null;
+            scSaveAuthStorage();
+            await scAfterLogin();
+            return;
+          }
+        } catch (e) {
+          console.warn('Auto login check failed:', e);
+        }
+        scClearAuthStorage();
       }
-      try {
-        const result = await verifyPinWithWorker(savedPin);
-        if (result.ok) {
-          unlockAppUI();
-        } else {
+      // 기존 ACCESS_PIN 자동 통과(하위호환)
+      const savedPin = (state.settings.accessPin || '').trim();
+      if (savedPin) {
+        try {
+          const result = await verifyPinWithWorker(savedPin);
+          if (result.ok) {
+            unlockAppUI();
+            scRenderProjectBar();
+            return;
+          }
           const errEl = document.getElementById('lockErrorMsg');
           errEl.textContent = '저장된 비밀번호가 올바르지 않습니다. 다시 입력해 주세요.';
           errEl.classList.remove('hidden');
+        } catch (e) {
+          console.warn('Auto PIN check failed:', e);
         }
-      } catch (e) {
-        console.warn('Auto PIN check failed:', e);
       }
+      setLockTab('login');
+      document.getElementById('lockScreenOverlay').classList.remove('hidden');
     }
 
     async function submitLockPin(e) {
@@ -5191,6 +6230,7 @@
         renderGroupingModeDropdown();
         renderQuestions();
         updateGroupingModeUI();
+        try { await initAuthLock(); } catch (e2) { console.warn('initAuthLock failed:', e2); }
       }
       renderDashboard();
       if (window.lucide) lucide.createIcons();
