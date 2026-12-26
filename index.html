@@ -137,19 +137,6 @@
         </button>
       </form>
 
-      <form id="pinForm" onsubmit="submitLockPin(event)" class="hidden space-y-3">
-        <div>
-          <input type="password" id="lockPinInput" autocomplete="current-password" placeholder="비밀번호 입력" class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 font-mono" autofocus />
-        </div>
-        <p id="lockErrorMsg" class="hidden text-xs font-medium text-rose-600"></p>
-        <button type="submit" id="lockSubmitBtn" class="w-full py-2.5 px-4 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold transition-colors shadow-sm flex items-center justify-center gap-2">
-          <span>잠금 해제</span>
-        </button>
-      </form>
-      <div class="mt-4 flex items-center justify-between">
-        <button type="button" id="showPinFormBtn" onclick="setLockTab('pin')" class="text-[11px] text-slate-400 hover:text-slate-600 underline">기존 비밀번호(PIN)로 열기</button>
-        <button type="button" id="backToLoginBtn" onclick="setLockTab('login')" class="hidden text-[11px] text-slate-400 hover:text-slate-600 underline">← 로그인으로</button>
-      </div>
       <p class="text-[11px] text-slate-400 mt-3 leading-relaxed">한 번 로그인하면 이 브라우저에서는 다음 접속 시 자동으로 통과됩니다.</p>
     </div>
   </div>
@@ -625,12 +612,6 @@
 
       <div class="p-5 space-y-5">
         <div>
-          <label class="block text-xs font-semibold text-slate-700 mb-1.5">접속 비밀번호 (Worker 인증)</label>
-          <input type="password" id="accessPinInput" placeholder="Worker ACCESS_PIN 시크릿 설정 시 입력" class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 font-mono" />
-          <p class="text-[11px] text-slate-400 mt-1">한 번 입력해 두면 이 브라우저에 자동 저장됩니다.</p>
-        </div>
-
-        <div>
           <label class="block text-xs font-semibold text-slate-700 mb-1.5">TypeSafe AI (Jev) API 키</label>
           <input type="password" id="apiKeyInput" placeholder="Worker 시크릿 사용 시 비워두셔도 됩니다" class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 font-mono" />
         </div>
@@ -1032,7 +1013,6 @@
       groupingMode: 'filename', // 'filename' | 'fixed'
       settings: {
         apiKey: '',
-        accessPin: '',
         apiEndpoint: 'https://survey-classifier.hseung0131.workers.dev',
         model: 'jev-1.16.0',
         subjThreshold: 0.30,
@@ -3106,7 +3086,7 @@
           if (!res.ok) {
             const errText = await res.text().catch(() => '');
             if (res.status === 401) {
-              const authErr = new Error('접속 비밀번호가 올바르지 않습니다 (HTTP 401). 우측 상단 설정에서 비밀번호를 확인해 주세요.');
+              const authErr = new Error('로그인이 필요하거나 세션이 만료되었습니다 (HTTP 401). 다시 로그인해 주세요.');
               authErr.noRetry = true;
               throw authErr;
             }
@@ -5454,7 +5434,6 @@
 
     // ---- Settings Modal ----
     function openSettingsModal() {
-      document.getElementById('accessPinInput').value = state.settings.accessPin || '';
       document.getElementById('apiKeyInput').value = state.settings.apiKey;
       document.getElementById('apiEndpointInput').value = state.settings.apiEndpoint;
       modelSelectDD = createCustomDropdown({
@@ -5495,7 +5474,6 @@
     }
 
     function saveSettings() {
-      state.settings.accessPin = document.getElementById('accessPinInput').value.trim();
       state.settings.apiKey = document.getElementById('apiKeyInput').value.trim();
       state.settings.apiEndpoint = document.getElementById('apiEndpointInput').value.trim() || 'https://api.typesafe.ai/v1/classify';
       if (modelSelectDD) state.settings.model = modelSelectDD.getValue();
@@ -5704,9 +5682,11 @@
       if (Array.isArray(snap.skipRules)) state.skipRules = normalizeSkipRules(snap.skipRules);
       if (snap.settings && typeof snap.settings === 'object') {
         const safeSettings = Object.assign({}, snap.settings);
+        delete safeSettings.accessPin; // 예전에 저장된 PIN 값은 무시·삭제
         if (safeSettings.apiEndpoint !== undefined && typeof safeSettings.apiEndpoint !== 'string') delete safeSettings.apiEndpoint;
         if (safeSettings.apiKey !== undefined && typeof safeSettings.apiKey !== 'string') delete safeSettings.apiKey;
         state.settings = { ...state.settings, ...safeSettings };
+        delete state.settings.accessPin;
       }
       if (Array.isArray(snap.results)) {
         state.results = snap.results;
@@ -6307,7 +6287,6 @@
         const prevSettings = state.settings || {};
         const mergedSettings = Object.assign({}, prevSettings, srvSettings);
         mergedSettings.apiKey = prevSettings.apiKey || '';
-        mergedSettings.accessPin = prevSettings.accessPin || '';
         state.settings = mergedSettings;
         if (srvTotalPages !== null && srvTotalPages >= 1 && srvTotalPages <= 40) state.totalPages = srvTotalPages;
         if (srvGroupingMode) state.groupingMode = srvGroupingMode;
@@ -6614,29 +6593,20 @@
 
     // ---- Lock Screen Auth ----
     function setLockTab(tab) {
-      const isLogin = tab === 'login';
+      const isLogin = tab !== 'register';
       const isReg = tab === 'register';
-      const isPin = tab === 'pin';
       const loginForm = document.getElementById('loginForm');
       const regForm = document.getElementById('registerForm');
-      const pinForm = document.getElementById('pinForm');
       if (loginForm) loginForm.classList.toggle('hidden', !isLogin);
       if (regForm) regForm.classList.toggle('hidden', !isReg);
-      if (pinForm) pinForm.classList.toggle('hidden', !isPin);
       const tabLogin = document.getElementById('lockTabLogin');
       const tabReg = document.getElementById('lockTabRegister');
-      const tabsWrap = tabLogin ? tabLogin.parentElement : null;
-      if (tabsWrap) tabsWrap.classList.toggle('hidden', isPin);
       if (tabLogin) tabLogin.className = isLogin ? 'py-1.5 text-xs font-semibold rounded-lg bg-white text-slate-900 shadow-sm' : 'py-1.5 text-xs font-semibold rounded-lg text-slate-500 hover:text-slate-800';
       if (tabReg) tabReg.className = isReg ? 'py-1.5 text-xs font-semibold rounded-lg bg-white text-slate-900 shadow-sm' : 'py-1.5 text-xs font-semibold rounded-lg text-slate-500 hover:text-slate-800';
-      const showPinBtn = document.getElementById('showPinFormBtn');
-      const backBtn = document.getElementById('backToLoginBtn');
-      if (showPinBtn) showPinBtn.classList.toggle('hidden', isPin);
-      if (backBtn) backBtn.classList.toggle('hidden', !isPin);
       const sub = document.getElementById('lockSubtitle');
-      if (sub) sub.textContent = isLogin ? '아이디로 로그인해 주세요' : isReg ? '초대코드로 회원가입' : '접속 비밀번호를 입력해 주세요';
+      if (sub) sub.textContent = isLogin ? '아이디로 로그인해 주세요' : '초대코드로 회원가입';
       setTimeout(() => {
-        const focusId = isLogin ? 'loginUsernameInput' : isReg ? 'registerUsernameInput' : 'lockPinInput';
+        const focusId = isLogin ? 'loginUsernameInput' : 'registerUsernameInput';
         const el = document.getElementById(focusId);
         if (el) el.focus();
       }, 30);
@@ -6762,34 +6732,11 @@
       document.getElementById('lockScreenOverlay').classList.remove('hidden');
     }
 
-    async function verifyPinWithWorker(pin) {
-      const endpoint = (state.settings.apiEndpoint || '').trim();
-      if (!endpoint || endpoint === 'https://api.typesafe.ai/v1/classify') {
-        return { ok: true, pinConfigured: false };
-      }
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Verify-Only': 'true',
-          ...(pin ? { 'X-Access-Pin': pin } : {}),
-        },
-        body: '{}',
-      });
-      if (res.status === 401) return { ok: false, reason: 'invalid' };
-      if (!res.ok) return { ok: false, reason: `HTTP ${res.status}` };
-      const data = await res.json().catch(() => ({ ok: true }));
-      return { ok: true, pinConfigured: data.pinConfigured !== false };
-    }
-
     function unlockAppUI() {
       document.getElementById('lockScreenOverlay').classList.add('hidden');
-      document.getElementById('lockErrorMsg').classList.add('hidden');
     }
 
     function lockApp() {
-      document.getElementById('lockPinInput').value = '';
-      document.getElementById('lockErrorMsg').classList.add('hidden');
       setLockTab('login');
       document.getElementById('lockScreenOverlay').classList.remove('hidden');
     }
@@ -6813,68 +6760,9 @@
         }
         scClearAuthStorage();
       }
-      // 기존 ACCESS_PIN 자동 통과(하위호환)
-      const savedPin = (state.settings.accessPin || '').trim();
-      if (savedPin) {
-        try {
-          const result = await verifyPinWithWorker(savedPin);
-          if (result.ok) {
-            unlockAppUI();
-            scRenderProjectBar();
-            return;
-          }
-          const errEl = document.getElementById('lockErrorMsg');
-          errEl.textContent = '저장된 비밀번호가 올바르지 않습니다. 다시 입력해 주세요.';
-          errEl.classList.remove('hidden');
-        } catch (e) {
-          console.warn('Auto PIN check failed:', e);
-        }
-      }
+      // 로그인(계정) 화면만 표시한다. PIN 인증 경로는 제거되어 계정 로그인 후에만 사용할 수 있다.
       setLockTab('login');
       document.getElementById('lockScreenOverlay').classList.remove('hidden');
-    }
-
-    async function submitLockPin(e) {
-      e.preventDefault();
-      const input = document.getElementById('lockPinInput');
-      const errEl = document.getElementById('lockErrorMsg');
-      const btn = document.getElementById('lockSubmitBtn');
-      const pin = input.value.trim();
-
-      if (!pin) {
-        errEl.textContent = '비밀번호를 입력해 주세요.';
-        errEl.classList.remove('hidden');
-        input.focus();
-        return;
-      }
-
-      btn.disabled = true;
-      btn.innerHTML = '<span>확인 중...</span>';
-      errEl.classList.add('hidden');
-
-      try {
-        const result = await verifyPinWithWorker(pin);
-        if (result.ok) {
-          state.settings.accessPin = pin;
-          saveMetaToLocal();
-          unlockAppUI();
-          if (result.pinConfigured === false) {
-            showToast('잠금 해제되었습니다 (참고: Worker에 ACCESS_PIN 시크릿이 아직 미설정 상태입니다).', 'warning');
-          }
-        } else {
-          errEl.textContent = result.reason === 'invalid'
-            ? '비밀번호가 올바르지 않습니다.'
-            : `인증 확인 중 오류가 발생했습니다 (${result.reason}).`;
-          errEl.classList.remove('hidden');
-          input.select();
-        }
-      } catch (err) {
-        errEl.textContent = '서버 연결에 실패했습니다. 잠시 후 다시 시도해 주세요.';
-        errEl.classList.remove('hidden');
-      } finally {
-        btn.disabled = false;
-        btn.innerHTML = '<span>잠금 해제</span>';
-      }
     }
 
     // ---- Init ----

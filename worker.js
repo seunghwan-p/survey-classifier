@@ -8,7 +8,7 @@ const R2_TOTAL_LIMIT_BYTES = 9 * 1024 * 1024 * 1024; // R2 전체 저장 하드 
 const MAX_SINGLE_FILE_BYTES = 50 * 1024 * 1024; // 파일 1개 상한 50MB
 const ALLOWED_ORIGIN = "https://seunghwan-p.github.io";
 const CORS_METHODS = "GET, POST, PUT, PATCH, DELETE, OPTIONS";
-const CORS_ALLOW_HEADERS = "Content-Type, Authorization, TypeSafe-Danger-Zone-Images, X-Access-Pin, X-Verify-Only, X-File-Name, X-File-Rotation, X-Preprocessed, X-Respondent-Id, X-Page-Num";
+const CORS_ALLOW_HEADERS = "Content-Type, Authorization, TypeSafe-Danger-Zone-Images, X-Verify-Only, X-File-Name, X-File-Rotation, X-Preprocessed, X-Respondent-Id, X-Page-Num";
 const corsHeaders = {
   "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
   "Access-Control-Allow-Methods": CORS_METHODS,
@@ -153,17 +153,13 @@ async function requireUser(request, env) {
   return await authenticateToken(token, env);
 }
 
-// AI 엔드포인트용 인증: Bearer 세션 토큰 또는 기존 X-Access-Pin 둘 중 하나면 통과
+// AI 엔드포인트용 인증: 유효한 Bearer 세션 토큰(로그인)만 통과한다.
 async function resolveAiScope(request, env) {
   const token = getBearerToken(request);
-  if (token) {
-    const user = await authenticateToken(token, env);
-    if (user) return { authorized: true, user };
-  }
-  if (!env.ACCESS_PIN) return { authorized: true, user: null };
-  const pin = request.headers.get("X-Access-Pin") || "";
-  if (pin === env.ACCESS_PIN) return { authorized: true, user: null };
-  return { authorized: false, user: null };
+  if (!token) return { authorized: false, user: null };
+  const user = await authenticateToken(token, env);
+  if (!user) return { authorized: false, user: null };
+  return { authorized: true, user };
 }
 
 function encodeFileMeta(row) {
@@ -770,16 +766,16 @@ export default {
       return new Response("Method Not Allowed", { status: 405, headers: corsHeaders });
     }
 
-    // AI 엔드포인트 인증: Bearer 세션 토큰 또는 기존 X-Access-Pin 중 하나면 통과
+    // AI 엔드포인트 인증: 유효한 Bearer 세션 토큰(로그인)만 통과
     const aiScope = await resolveAiScope(request, env);
     if (!aiScope.authorized) {
-      return jsonResponse({ error: "Unauthorized: Invalid access PIN" }, 401);
+      return jsonResponse({ error: "Unauthorized: 로그인이 필요합니다." }, 401);
     }
     const aiUser = aiScope.user;
 
-    // 잠금 화면 전용 비밀번호 확인 요청 (API 크레딧 소모 없음)
+    // 자동 로그인 확인용(API 크레딧 소모 없음). 유효 토큰일 때만 응답하고 pinConfigured 는 하위호환용 고정값이다.
     if (request.headers.get("X-Verify-Only") === "true") {
-      return jsonResponse({ ok: true, pinConfigured: Boolean(env.ACCESS_PIN) }, 200);
+      return jsonResponse({ ok: true, pinConfigured: false }, 200);
     }
 
     // 공통 Claude 이미지 판독 호출 헬퍼 (JSON 응답 파싱 포함, effort 기본값 사용)
