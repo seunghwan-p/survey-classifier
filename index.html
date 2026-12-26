@@ -562,24 +562,12 @@
       <!-- 2-Column Split Body -->
       <div class="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12">
         <!-- Left: Scan Image Viewer -->
-        <div id="reviewImageContainer" class="lg:col-span-6 bg-slate-100/80 border-b lg:border-b-0 lg:border-r border-slate-200/80 flex flex-col min-h-[240px] overflow-hidden">
-          <div id="reviewImageToolbar" class="hidden shrink-0 px-3 py-2 border-b border-slate-200/70 bg-white/80 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-            <div class="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5" role="group" aria-label="이미지 미리보기 모드">
-              <button type="button" id="reviewModeBtnOriginal" onclick="setReviewImageMode('original')" aria-pressed="true" class="px-2.5 py-1 rounded-md text-[11px] transition-all bg-white text-slate-900 shadow-sm font-semibold">원본</button>
-              <button type="button" id="reviewModeBtnCrop" onclick="setReviewImageMode('crop')" aria-pressed="false" class="px-2.5 py-1 rounded-md text-[11px] transition-all text-slate-500 hover:text-slate-800">크롭 영역</button>
-              <button type="button" id="reviewModeBtnPreproc" onclick="setReviewImageMode('preproc')" aria-pressed="false" class="px-2.5 py-1 rounded-md text-[11px] transition-all text-slate-500 hover:text-slate-800">전처리 결과</button>
-            </div>
-            <span id="reviewImageMetaBadge" class="text-[11px] font-mono text-slate-500 whitespace-nowrap"></span>
-          </div>
-          <div id="reviewImageBody" class="flex-1 min-h-0 w-full p-4 flex items-center justify-center overflow-auto">
-            <img id="reviewImagePreview" src="" alt="원본 스캔 이미지" class="max-h-full max-w-full w-auto rounded-xl shadow-md bg-white object-contain transition-transform duration-200" />
-            <canvas id="reviewCropPreviewCanvas" class="hidden max-h-full max-w-full h-auto w-auto rounded-xl shadow-md bg-white object-contain" aria-label="크롭 영역 미리보기"></canvas>
-            <img id="reviewPreprocPreview" src="" alt="전처리 결과 이미지" class="hidden max-h-full max-w-full w-auto rounded-xl shadow-md bg-white object-contain" />
-            <div id="reviewMissingPageBox" class="hidden text-center py-8">
-              <i data-lucide="file-warning" class="w-10 h-10 text-rose-400 mx-auto mb-2"></i>
-              <p class="text-sm font-bold text-rose-700">이 페이지의 스캔본이 누락되었습니다</p>
-              <p class="text-xs text-slate-500 mt-1">원본 누락으로 인해 수동 확인이 필요합니다.</p>
-            </div>
+        <div id="reviewImageContainer" class="lg:col-span-6 bg-slate-100/80 border-b lg:border-b-0 lg:border-r border-slate-200/80 p-4 flex items-center justify-center overflow-auto min-h-[240px]">
+          <img id="reviewImagePreview" src="" alt="원본 스캔 이미지" class="max-h-full max-w-full w-auto rounded-xl shadow-md bg-white object-contain transition-transform duration-200" />
+          <div id="reviewMissingPageBox" class="hidden text-center py-8">
+            <i data-lucide="file-warning" class="w-10 h-10 text-rose-400 mx-auto mb-2"></i>
+            <p class="text-sm font-bold text-rose-700">이 페이지의 스캔본이 누락되었습니다</p>
+            <p class="text-xs text-slate-500 mt-1">원본 누락으로 인해 수동 확인이 필요합니다.</p>
           </div>
         </div>
 
@@ -1376,7 +1364,7 @@
         const targetFiles = realFiles.slice(0, 40);
         const pages = [];
         for (const f of targetFiles) {
-          const { format, base64Data } = await prepareImageForApi(f.dataUrl, 1280, f.rotation);
+          const { format, base64Data } = await prepareImageForApi(f.dataUrl, 1280, f.rotation, f.preprocessed === true);
           pages.push({
             page: pages.length + 1,
             media_type: `image/${format === 'jpg' ? 'jpeg' : format}`,
@@ -1908,6 +1896,65 @@
       e.target.value = '';
     }
 
+    // 일반 이미지 파일(JPG/PNG) 업로드: 읽은 원본을 작업 캔버스(최대변 2600px)에 그린 뒤
+    // 업로드 시점에 전처리 C를 1회 수행해 저장한다(preprocessed: true).
+    // 읽기·캔버스 실패 시에는 기존처럼 원본 dataUrl 그대로 저장한다(그 파일은 API 호출 때 구버전 전처리 경로를 탄다).
+    function readImageFileForUpload(file) {
+      return new Promise((resolve) => {
+        const makeRecord = (dataUrl, opts) => ({
+          id: 'f_' + Math.random().toString(36).slice(2, 9),
+          name: file.name,
+          size: formatBytes(opts && opts.size !== undefined ? opts.size : file.size),
+          dataUrl,
+          rotation: 0,
+          isSample: false,
+          ...(opts && opts.preprocessed ? { preprocessed: true } : {}),
+        });
+        const reader = new FileReader();
+        reader.onload = ev => {
+          const rawDataUrl = ev.target.result;
+          if (!rawDataUrl || !canUsePreprocCanvasPixels()) { resolve(makeRecord(rawDataUrl, null)); return; }
+          const img = new Image();
+          img.onload = () => {
+            let workCanvas = null;
+            try {
+              const w = img.naturalWidth || img.width;
+              const h = img.naturalHeight || img.height;
+              if (!w || !h) { resolve(makeRecord(rawDataUrl, null)); return; }
+              const workScale = Math.min(1, PREPROC_WORK_MAX_DIM / Math.max(w, h));
+              const ww = Math.max(1, Math.round(w * workScale));
+              const wh = Math.max(1, Math.round(h * workScale));
+              workCanvas = document.createElement('canvas');
+              workCanvas.width = ww;
+              workCanvas.height = wh;
+              const ctx = workCanvas.getContext('2d', { alpha: false });
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(0, 0, ww, wh);
+              ctx.imageSmoothingEnabled = true;
+              try { ctx.imageSmoothingQuality = 'high'; } catch (e) {}
+              ctx.drawImage(img, 0, 0, w, h, 0, 0, ww, wh);
+              const processed = preprocessImageCAtUpload(workCanvas, PREPROC_UPLOAD_MAX_DIM);
+              workCanvas.width = 0;
+              workCanvas.height = 0;
+              workCanvas = null;
+              if (!processed) { resolve(makeRecord(rawDataUrl, null)); return; }
+              resolve(makeRecord(processed.dataUrl, {
+                size: Math.round((processed.dataUrl.length * 3) / 4),
+                preprocessed: true,
+              }));
+            } catch (e) {
+              if (workCanvas) { workCanvas.width = 0; workCanvas.height = 0; }
+              resolve(makeRecord(rawDataUrl, null));
+            }
+          };
+          img.onerror = () => resolve(makeRecord(rawDataUrl, null));
+          img.src = rawDataUrl;
+        };
+        reader.onerror = () => resolve(makeRecord('', null));
+        reader.readAsDataURL(file);
+      });
+    }
+
     async function handleIncomingFiles(fileList) {
       const sortByNameNumeric = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
       const imgFiles = fileList.filter(f => ['image/png', 'image/jpeg', 'image/jpg'].includes(f.type)).sort(sortByNameNumeric);
@@ -1919,20 +1966,7 @@
       }
 
       if (imgFiles.length) {
-        const loadedImgs = await Promise.all(imgFiles.map(file => new Promise((resolve) => {
-          const reader = new FileReader();
-          reader.onload = ev => {
-            resolve({
-              id: 'f_' + Math.random().toString(36).slice(2, 9),
-              name: file.name,
-              size: formatBytes(file.size),
-              dataUrl: ev.target.result,
-              rotation: 0,
-              isSample: false,
-            });
-          };
-          reader.readAsDataURL(file);
-        })));
+        const loadedImgs = await Promise.all(imgFiles.map(file => readImageFileForUpload(file)));
         state.files.push(...loadedImgs);
       }
 
@@ -1963,7 +1997,8 @@
             const maxDim = Math.max(rawVp.width, rawVp.height);
             // 전처리 C(자동 여백 크롭)로 잘라 쓸 수 있도록 고해상도로 렌더한다.
             // 최대 2.5배, 단 최대변 PDF_RENDER_MAX_DIM(2600px) 상한으로 메모리 폭주를 막는다.
-            // 실제 1568px 리사이즈·여백 크롭·대비 보정은 prepareImageForApi에서 수행한다.
+            // 렌더한 이 캔버스에서 바로(JPEG 인코딩 전) 여백 크롭·대비 보정·1568px 다운스케일을 1회 수행하고,
+            // 결과를 JPEG 0.90으로 딱 한 번만 인코딩해 저장한다(preprocessed: true).
             const scale = Math.min(PDF_RENDER_MAX_SCALE, PDF_RENDER_MAX_DIM / maxDim);
             const vp = page.getViewport({ scale });
 
@@ -1975,17 +2010,20 @@
             ctx.fillRect(0, 0, canvas.width, canvas.height);
 
             await page.render({ canvasContext: ctx, viewport: vp }).promise;
-            const dataUrl = canvas.toDataURL('image/jpeg', 0.90);
+            const processed = preprocessImageCAtUpload(canvas, PREPROC_UPLOAD_MAX_DIM);
+            const dataUrl = processed ? processed.dataUrl : canvas.toDataURL('image/jpeg', 0.90);
             const approxBytes = Math.round((dataUrl.length * 3) / 4);
 
-            state.files.push({
+            const fileRecord = {
               id: 'f_' + Math.random().toString(36).slice(2, 9),
               name: `${baseName}_p${String(p).padStart(4, '0')}.jpg`,
               size: formatBytes(approxBytes),
               dataUrl,
               rotation: 0,
               isSample: false,
-            });
+            };
+            if (processed) fileRecord.preprocessed = true;
+            state.files.push(fileRecord);
 
             page.cleanup();
             canvas.width = 0;
@@ -2562,112 +2600,84 @@
       return `${s.length}:${head}:${mid}:${tail}:${maxDim}:${normRot}`;
     }
 
-    // ---- 전처리 C 미리보기(검수 모달) — 크롭 박스·출력 크기 메타만 계산하는 보조 경로 ----
-    // API 전송 바이트(apiImageCache)와는 별도 캐시를 쓰며, 미리보기를 열 때만 1장을 계산한다.
-    const PREPROC_PREVIEW_MAX_DIM = 1568;
-    const PREPROC_META_CACHE_MAX = 64;
-    const preprocMetaCache = new Map();
+    // ---- 업로드 시점 전처리 C (1회) ----
+    // PDF 렌더 직후(JPEG 인코딩 전) 캔버스 또는 업로드한 이미지 파일에서 딱 1회 수행한다:
+    // 잉크 bbox 크롭 → 최대변 1568px 다운스케일 → 약한 대비 보정 LUT → JPEG 0.90으로 1회 인코딩.
+    // 저장된 파일에는 preprocessed: true 플래그가 붙고, prepareImageForApi는 이를 재전처리 없이 그대로 전송한다.
+    const PREPROC_UPLOAD_MAX_DIM = 1568;
+    const PREPROC_UPLOAD_MIME = 'image/jpeg';
+    const PREPROC_UPLOAD_JPEG_QUALITY = 0.90;
 
-    function rememberPreprocPreviewMeta(cacheKey, meta) {
-      if (!meta) return;
-      if (preprocMetaCache.has(cacheKey)) preprocMetaCache.delete(cacheKey);
-      preprocMetaCache.set(cacheKey, meta);
-      while (preprocMetaCache.size > PREPROC_META_CACHE_MAX) {
-        preprocMetaCache.delete(preprocMetaCache.keys().next().value);
-      }
-    }
-
-    function formatPreprocMetaBadge(meta) {
-      if (!meta) return '';
-      const dims = `${meta.rotW}×${meta.rotH} → ${meta.outW}×${meta.outH}`;
-      return meta.cropped ? dims : `원본 전체 사용(크롭 생략) · ${dims}`;
-    }
-
-    function computePreprocLegacyOutSize(w, h, maxDim, swap) {
-      const scale = (w <= maxDim && h <= maxDim) ? 1 : Math.min(1.5, maxDim / Math.max(w, h));
-      const nw = Math.min(maxDim, Math.floor(w * scale));
-      const nh = Math.min(maxDim, Math.floor(h * scale));
-      return { w: swap ? nh : nw, h: swap ? nw : nh };
-    }
-
-    // prepareImageForApi과 같은 규칙(회전 작업 캔버스 → 잉크 bbox → 안전 패딩 → 최대변 maxDim 다운스케일)으로
-    // 크롭 박스와 출력 크기만 계산한다. 이미지 인코딩·apiImageCache는 건드리지 않는다.
-    function getPreprocPreviewMeta(dataUrl, maxDim = PREPROC_PREVIEW_MAX_DIM, rotation = 0) {
-      const normRot = ((Number(rotation) || 0) % 360 + 360) % 360;
-      const cacheKey = buildApiImageCacheKey(dataUrl, maxDim, normRot);
-      if (preprocMetaCache.has(cacheKey)) {
-        const hit = preprocMetaCache.get(cacheKey);
-        preprocMetaCache.delete(cacheKey);
-        preprocMetaCache.set(cacheKey, hit);
-        return Promise.resolve(hit);
-      }
-      const swap = normRot === 90 || normRot === 270;
-      const canUseCanvasPixels = (typeof CanvasRenderingContext2D !== 'undefined')
+    function canUsePreprocCanvasPixels() {
+      return (typeof CanvasRenderingContext2D !== 'undefined')
         && !!CanvasRenderingContext2D.prototype
         && typeof CanvasRenderingContext2D.prototype.getImageData === 'function';
-      return new Promise((resolve) => {
-        const fallbackMeta = (w, h) => {
-          const workScale = Math.min(1, PREPROC_WORK_MAX_DIM / Math.max(w, h));
-          const ww = Math.max(1, Math.round(w * workScale));
-          const wh = Math.max(1, Math.round(h * workScale));
-          const out = computePreprocLegacyOutSize(w, h, maxDim, swap);
-          const meta = {
-            origW: w, origH: h, rotW: swap ? wh : ww, rotH: swap ? ww : wh, normRot, maxDim,
-            cropped: false, crop: null, outW: out.w, outH: out.h,
-          };
-          rememberPreprocPreviewMeta(cacheKey, meta);
-          resolve(meta);
-        };
-        const img = new Image();
-        img.onload = () => {
-          const w = img.naturalWidth || img.width || 0;
-          const h = img.naturalHeight || img.height || 0;
-          if (!w || !h) { resolve(null); return; }
-          if (!canUseCanvasPixels) { fallbackMeta(w, h); return; }
-          try {
-            const workScale = Math.min(1, PREPROC_WORK_MAX_DIM / Math.max(w, h));
-            const ww = Math.max(1, Math.round(w * workScale));
-            const wh = Math.max(1, Math.round(h * workScale));
-            const sw = swap ? wh : ww;
-            const sh = swap ? ww : wh;
-            const srcCanvas = document.createElement('canvas');
-            srcCanvas.width = sw;
-            srcCanvas.height = sh;
-            const srcCtx = srcCanvas.getContext('2d', { willReadFrequently: true });
-            srcCtx.fillStyle = '#ffffff';
-            srcCtx.fillRect(0, 0, sw, sh);
-            if (normRot === 0) {
-              srcCtx.drawImage(img, 0, 0, w, h, 0, 0, ww, wh);
-            } else {
-              const rad = (normRot * Math.PI) / 180;
-              srcCtx.translate(sw / 2, sh / 2);
-              srcCtx.rotate(rad);
-              srcCtx.drawImage(img, 0, 0, w, h, -ww / 2, -wh / 2, ww, wh);
-            }
-            const srcData = srcCtx.getImageData(0, 0, sw, sh);
-            const inkBox = findPreprocInkBBox(srcData.data, sw, sh);
-            const cropBox = computePreprocCropBox(inkBox, sw, sh, maxDim);
-            const outSize = computePreprocOutputSize(cropBox ? cropBox.w : sw, cropBox ? cropBox.h : sh, maxDim);
-            srcCanvas.width = 0;
-            srcCanvas.height = 0;
-            const meta = {
-              origW: w, origH: h, rotW: sw, rotH: sh, normRot, maxDim,
-              cropped: !!cropBox,
-              crop: cropBox ? { x: cropBox.x, y: cropBox.y, w: cropBox.w, h: cropBox.h, padSrc: cropBox.padSrc } : null,
-              outW: outSize.w, outH: outSize.h,
-            };
-            rememberPreprocPreviewMeta(cacheKey, meta);
-            resolve(meta);
-          } catch (e) {
-            fallbackMeta(w, h);
-          }
-        };
-        img.onerror = () => resolve(null);
-        img.src = dataUrl;
-      });
     }
 
-    function prepareImageForApi(dataUrl, maxDim = 1568, rotation = 0) {
+    // sourceCanvas 픽셀에 전처리 C를 정확히 1회 적용하고 JPEG 0.90으로 1회 인코딩한 결과를 돌려준다.
+    // 작업 캔버스는 최대변 PREPROC_WORK_MAX_DIM(2600px) 이하(렌더 캔버스가 이미 이하면 추가 복사 없이 그대로 사용).
+    // 실패(캔버스 픽셀 읽기 제한 등) 시 null → 호출부는 원본 그대로 저장하는 레거시 경로로 폴백한다.
+    function preprocessImageCAtUpload(sourceCanvas, maxDim = PREPROC_UPLOAD_MAX_DIM) {
+      if (!canUsePreprocCanvasPixels()) return null;
+      const srcW = sourceCanvas.width;
+      const srcH = sourceCanvas.height;
+      if (!srcW || !srcH) return null;
+      let workCanvas = null;
+      let outCanvas = null;
+      try {
+        // 1) 작업 캔버스(최대변 2600px 상한). PDF 렌더 캔버스는 이미 이 이하라 추가 복사 없이 그대로 읽는다.
+        const workScale = Math.min(1, PREPROC_WORK_MAX_DIM / Math.max(srcW, srcH));
+        const ww = Math.max(1, Math.round(srcW * workScale));
+        const wh = Math.max(1, Math.round(srcH * workScale));
+        let work = sourceCanvas;
+        if (ww !== srcW || wh !== srcH) {
+          workCanvas = document.createElement('canvas');
+          workCanvas.width = ww;
+          workCanvas.height = wh;
+          const workCtx = workCanvas.getContext('2d', { alpha: false });
+          workCtx.fillStyle = '#ffffff';
+          workCtx.fillRect(0, 0, ww, wh);
+          workCtx.imageSmoothingEnabled = true;
+          try { workCtx.imageSmoothingQuality = 'high'; } catch (e) {}
+          workCtx.drawImage(sourceCanvas, 0, 0, srcW, srcH, 0, 0, ww, wh);
+          work = workCanvas;
+        }
+        const workCtx = work.getContext('2d', { willReadFrequently: true });
+        const srcData = workCtx.getImageData(0, 0, ww, wh);
+        // 2) 자동 여백 크롭: 잉크 행/열 프로파일 bbox + 안전 패딩. 백지·소면적이면 원본 전체(폴백).
+        const inkBox = findPreprocInkBBox(srcData.data, ww, wh);
+        const cropBox = computePreprocCropBox(inkBox, ww, wh, maxDim);
+        const cropX = cropBox ? cropBox.x : 0;
+        const cropY = cropBox ? cropBox.y : 0;
+        const cropW = cropBox ? cropBox.w : ww;
+        const cropH = cropBox ? cropBox.h : wh;
+        // 3) 크롭 → 최대변 maxDim(1568px) 이하로 다운스케일(작은 원본은 확대하지 않음).
+        const outSize = computePreprocOutputSize(cropW, cropH, maxDim);
+        outCanvas = document.createElement('canvas');
+        outCanvas.width = outSize.w;
+        outCanvas.height = outSize.h;
+        const outCtx = outCanvas.getContext('2d', { willReadFrequently: true });
+        outCtx.imageSmoothingEnabled = true;
+        try { outCtx.imageSmoothingQuality = 'high'; } catch (e) {}
+        outCtx.drawImage(work, cropX, cropY, cropW, cropH, 0, 0, outSize.w, outSize.h);
+        // 4) 약한 대비 보정 LUT(이진화 금지, 알파 유지) → JPEG 0.90으로 단 1회 인코딩.
+        const outData = outCtx.getImageData(0, 0, outSize.w, outSize.h);
+        applyPreprocContrast(outData);
+        outCtx.putImageData(outData, 0, 0);
+        const dataUrl = outCanvas.toDataURL(PREPROC_UPLOAD_MIME, PREPROC_UPLOAD_JPEG_QUALITY);
+        return {
+          dataUrl, format: 'jpeg', width: outSize.w, height: outSize.h,
+          srcW, srcH, cropped: !!cropBox, outW: outSize.w, outH: outSize.h,
+        };
+      } catch (e) {
+        return null;
+      } finally {
+        if (workCanvas) { workCanvas.width = 0; workCanvas.height = 0; }
+        if (outCanvas) { outCanvas.width = 0; outCanvas.height = 0; }
+      }
+    }
+
+    function prepareImageForApi(dataUrl, maxDim = 1568, rotation = 0, alreadyPreprocessed = false) {
       const normRot = ((Number(rotation) || 0) % 360 + 360) % 360;
       const cacheKey = buildApiImageCacheKey(dataUrl, maxDim, normRot);
       if (apiImageCache.has(cacheKey)) {
@@ -2676,25 +2686,85 @@
         apiImageCache.set(cacheKey, hit);
         return Promise.resolve({ format: hit.format, base64Data: hit.base64Data });
       }
-      const canUseCanvasPixels = (typeof CanvasRenderingContext2D !== 'undefined')
-        && !!CanvasRenderingContext2D.prototype
-        && typeof CanvasRenderingContext2D.prototype.getImageData === 'function';
+      // 캐시 삽입(LRU 64) 후 { format, base64Data } 반환.
+      const remember = (result) => {
+        if (apiImageCache.has(cacheKey)) apiImageCache.delete(cacheKey);
+        apiImageCache.set(cacheKey, result);
+        while (apiImageCache.size > API_IMAGE_CACHE_MAX) {
+          const oldestKey = apiImageCache.keys().next().value;
+          apiImageCache.delete(oldestKey);
+        }
+        return { format: result.format, base64Data: result.base64Data };
+      };
+      const originalDataUrlResult = () => {
+        const mimeMatch = dataUrl.match(/^data:image\/(png|jpe?g);base64,/i);
+        const format = mimeMatch ? (mimeMatch[1].toLowerCase() === 'jpg' ? 'jpeg' : mimeMatch[1].toLowerCase()) : 'png';
+        const base64Data = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+        return { format, base64Data };
+      };
+
+      // ---- 이미 업로드 시점에 전처리 C를 마친 파일(preprocessed: true) ----
+      // 크롭·대비 보정을 다시 적용하지 않는다(이중 대비 보정 방지). 회전·축소만 필요할 때만 캔버스를 쓴다.
+      if (alreadyPreprocessed === true) {
+        // 1) 회전 0 · maxDim ≥ 1568px: 디코드·getImageData·재인코딩 0회. 저장된 base64를 즉시 그대로 반환한다.
+        if (normRot === 0 && maxDim >= PREPROC_UPLOAD_MAX_DIM) {
+          return Promise.resolve(remember(originalDataUrlResult()));
+        }
+        // 2) 회전(file.rotation) 또는 축소(maxDim 1280 등): 회전·리사이즈만 수행한다(크롭·LUT 재실행 금지).
+        return new Promise((resolve) => {
+          const img = new Image();
+          img.onload = () => {
+            try {
+              const w = img.naturalWidth || img.width;
+              const h = img.naturalHeight || img.height;
+              if (!w || !h) { resolve(remember(originalDataUrlResult())); return; }
+              const scale = Math.min(1, maxDim / Math.max(w, h));
+              const nw = Math.max(1, Math.round(w * scale));
+              const nh = Math.max(1, Math.round(h * scale));
+              if (normRot === 0 && nw === w && nh === h) {
+                // 이미 maxDim 이하 → 재인코딩 없이 그대로.
+                resolve(remember(originalDataUrlResult()));
+                return;
+              }
+              const swap = normRot === 90 || normRot === 270;
+              const cw = swap ? nh : nw;
+              const ch = swap ? nw : nh;
+              const canvas = document.createElement('canvas');
+              canvas.width = cw;
+              canvas.height = ch;
+              const ctx = canvas.getContext('2d', { alpha: false });
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(0, 0, cw, ch);
+              ctx.imageSmoothingEnabled = true;
+              try { ctx.imageSmoothingQuality = 'high'; } catch (e) {}
+              if (normRot === 0) {
+                ctx.drawImage(img, 0, 0, w, h, 0, 0, nw, nh);
+              } else {
+                ctx.translate(cw / 2, ch / 2);
+                ctx.rotate((normRot * Math.PI) / 180);
+                ctx.drawImage(img, 0, 0, w, h, -nw / 2, -nh / 2, nw, nh);
+              }
+              const resizedUrl = canvas.toDataURL('image/jpeg', 0.90);
+              canvas.width = 0;
+              canvas.height = 0;
+              resolve(remember({ format: 'jpeg', base64Data: resizedUrl.split(',')[1] }));
+            } catch (e) {
+              resolve(remember(originalDataUrlResult()));
+            }
+          };
+          img.onerror = () => { resolve(remember(originalDataUrlResult())); };
+          img.src = dataUrl;
+        });
+      }
+
+      // ---- 구버전 저장분(preprocessed 플래그 없음)·폴백: 기존 전처리 C 경로 그대로 ----
+      const canUseCanvasPixels = canUsePreprocCanvasPixels();
       return new Promise((resolve) => {
-        const store = (result, meta) => {
-          if (meta) rememberPreprocPreviewMeta(cacheKey, meta);
-          if (apiImageCache.has(cacheKey)) apiImageCache.delete(cacheKey);
-          apiImageCache.set(cacheKey, result);
-          while (apiImageCache.size > API_IMAGE_CACHE_MAX) {
-            const oldestKey = apiImageCache.keys().next().value;
-            apiImageCache.delete(oldestKey);
-          }
-          resolve({ format: result.format, base64Data: result.base64Data });
+        const store = (result) => {
+          resolve(remember(result));
         };
         const storeOriginalDataUrl = () => {
-          const mimeMatch = dataUrl.match(/^data:image\/(png|jpe?g);base64,/i);
-          const format = mimeMatch ? (mimeMatch[1].toLowerCase() === 'jpg' ? 'jpeg' : mimeMatch[1].toLowerCase()) : 'png';
-          const base64Data = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
-          store({ format, base64Data });
+          store(originalDataUrlResult());
         };
         // 레거시 경로: Canvas 픽셀 API를 쓸 수 없는 환경에서의 기존 회전·리사이즈 동작 그대로.
         const legacyConvert = (img, w, h) => {
@@ -2771,12 +2841,7 @@
             const resizedUrl = outCanvas.toDataURL('image/jpeg', 0.90);
             srcCanvas.width = 0; srcCanvas.height = 0;
             outCanvas.width = 0; outCanvas.height = 0;
-            store({ format: 'jpeg', base64Data: resizedUrl.split(',')[1] }, {
-              origW: w, origH: h, rotW: sw, rotH: sh, normRot, maxDim,
-              cropped: !!cropBox,
-              crop: cropBox ? { x: cropBox.x, y: cropBox.y, w: cropBox.w, h: cropBox.h, padSrc: cropBox.padSrc } : null,
-              outW: outSize.w, outH: outSize.h,
-            });
+            store({ format: 'jpeg', base64Data: resizedUrl.split(',')[1] });
           } catch (e) {
             legacyConvert(img, w, h);
           }
@@ -2788,7 +2853,7 @@
 
     // ---- Real API Call for One Page (with retry) ----
     async function callJevApiSingle(file, pageNum, qsList, maxRetries = 3) {
-      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1568, file.rotation);
+      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1568, file.rotation, file.preprocessed === true);
       const assetKey = `survey_page_${pageNum}`;
       const payload = {
         model: state.settings.model,
@@ -2856,7 +2921,7 @@
     async function callClaudeReadPhone(file, hint = '', forceModel = '') {
       const endpoint = (state.settings.apiEndpoint || '').trim().replace(/\/+$/, '');
       if (!endpoint || endpoint === 'https://api.typesafe.ai/v1/classify') return null;
-      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1568, file.rotation);
+      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1568, file.rotation, file.preprocessed === true);
       const res = await fetch(`${endpoint}/read-phone`, {
         method: 'POST',
         headers: {
@@ -2884,7 +2949,7 @@
     async function callClaudeReadText(file, title = '', hint = '', forceModel = '') {
       const endpoint = (state.settings.apiEndpoint || '').trim().replace(/\/+$/, '');
       if (!endpoint || endpoint === 'https://api.typesafe.ai/v1/classify') return null;
-      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1568, file.rotation);
+      const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1568, file.rotation, file.preprocessed === true);
       const res = await fetch(`${endpoint}/read-text`, {
         method: 'POST',
         headers: {
@@ -2922,7 +2987,7 @@
       if (!endpoint || endpoint === 'https://api.typesafe.ai/v1/classify') return null;
       if (!file || !file.dataUrl) return null;
       try {
-        const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1568, file.rotation);
+        const { format, base64Data } = await prepareImageForApi(file.dataUrl, 1568, file.rotation, file.preprocessed === true);
         const res = await fetch(`${endpoint}/verify-choices`, {
           method: 'POST',
           headers: {
@@ -4333,154 +4398,6 @@
       renderReviewPageContent();
     }
 
-    // ---- 검수 모달 이미지 미리보기 모드: 원본 / 크롭 영역 / 전처리 결과 ----
-    // 분류 루프와 무관하게 미리보기를 볼 때만 계산하며, 결과는 preprocMetaCache·apiImageCache에 캐시된다.
-    let reviewImageMode = 'original'; // 'original' | 'crop' | 'preproc'
-    let reviewPreviewSeq = 0;
-
-    function updateReviewImageModeButtons() {
-      const defs = [
-        ['reviewModeBtnOriginal', 'original'],
-        ['reviewModeBtnCrop', 'crop'],
-        ['reviewModeBtnPreproc', 'preproc'],
-      ];
-      defs.forEach(([id, mode]) => {
-        const el = document.getElementById(id);
-        if (!el) return;
-        const on = reviewImageMode === mode;
-        el.className = `px-2.5 py-1 rounded-md text-[11px] transition-all ${on ? 'bg-white text-slate-900 shadow-sm font-semibold' : 'text-slate-500 hover:text-slate-800'}`;
-        el.setAttribute('aria-pressed', on ? 'true' : 'false');
-      });
-    }
-
-    // 회전된 원본 위에 크롭 영역 밖을 어둡게 덮고 빨간 점선 테두리를 그린다(폴백이면 원본 전체 그대로).
-    function drawReviewPreprocCropCanvas(canvas, dataUrl, meta) {
-      return new Promise((resolve) => {
-        const img = new Image();
-        img.onload = () => {
-          try {
-            const W = meta.rotW;
-            const H = meta.rotH;
-            canvas.width = W;
-            canvas.height = H;
-            const ctx = canvas.getContext('2d');
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(0, 0, W, H);
-            const w = img.naturalWidth || img.width;
-            const h = img.naturalHeight || img.height;
-            const workScale = Math.min(1, PREPROC_WORK_MAX_DIM / Math.max(w, h));
-            const ww = Math.max(1, Math.round(w * workScale));
-            const wh = Math.max(1, Math.round(h * workScale));
-            const normRot = meta.normRot || 0;
-            if (normRot === 0) {
-              ctx.drawImage(img, 0, 0, w, h, 0, 0, ww, wh);
-            } else {
-              ctx.translate(W / 2, H / 2);
-              ctx.rotate((normRot * Math.PI) / 180);
-              ctx.drawImage(img, 0, 0, w, h, -ww / 2, -wh / 2, ww, wh);
-              ctx.setTransform(1, 0, 0, 1, 0, 0);
-            }
-            if (meta.cropped && meta.crop) {
-              const c = meta.crop;
-              ctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
-              ctx.fillRect(0, 0, W, c.y);
-              ctx.fillRect(0, c.y + c.h, W, H - (c.y + c.h));
-              ctx.fillRect(0, c.y, c.x, c.h);
-              ctx.fillRect(c.x + c.w, c.y, W - (c.x + c.w), c.h);
-              const lw = Math.max(3, Math.round(Math.max(W, H) / 260));
-              ctx.strokeStyle = '#e11d48';
-              ctx.lineWidth = lw;
-              ctx.setLineDash([lw * 3, lw * 2]);
-              ctx.strokeRect(c.x + lw / 2, c.y + lw / 2, Math.max(1, c.w - lw), Math.max(1, c.h - lw));
-            }
-            resolve(true);
-          } catch (e) {
-            resolve(false);
-          }
-        };
-        img.onerror = () => resolve(false);
-        img.src = dataUrl;
-      });
-    }
-
-    function setReviewImageMode(mode) {
-      if (mode !== 'original' && mode !== 'crop' && mode !== 'preproc') return;
-      if (reviewImageMode === mode) return;
-      reviewImageMode = mode;
-      updateReviewImageModeButtons();
-      refreshReviewImagePreview();
-    }
-
-    function refreshReviewImagePreview() {
-      const r = state.results[state.reviewIndex];
-      const file = r && r.pagesMap ? r.pagesMap[state.reviewPage] : null;
-      const hasImage = Boolean(file && !file.isBlankPlaceholder && file.dataUrl);
-      const toolbar = document.getElementById('reviewImageToolbar');
-      const img = document.getElementById('reviewImagePreview');
-      const cropCanvas = document.getElementById('reviewCropPreviewCanvas');
-      const preprocImg = document.getElementById('reviewPreprocPreview');
-      const missingBox = document.getElementById('reviewMissingPageBox');
-      const badge = document.getElementById('reviewImageMetaBadge');
-      const seq = ++reviewPreviewSeq;
-
-      if (!hasImage) {
-        if (toolbar) toolbar.classList.add('hidden');
-        if (img) img.classList.add('hidden');
-        if (cropCanvas) cropCanvas.classList.add('hidden');
-        if (preprocImg) preprocImg.classList.add('hidden');
-        if (missingBox) missingBox.classList.remove('hidden');
-        if (badge) badge.textContent = '';
-        return;
-      }
-
-      if (toolbar) toolbar.classList.remove('hidden');
-      if (missingBox) missingBox.classList.add('hidden');
-      updateReviewImageModeButtons();
-      if (img) {
-        img.src = file.dataUrl;
-        img.style.transform = `rotate(${file.rotation || 0}deg)`;
-        img.classList.remove('hidden');
-      }
-      if (cropCanvas) cropCanvas.classList.add('hidden');
-      if (preprocImg) preprocImg.classList.add('hidden');
-      if (badge) badge.textContent = '';
-
-      const mode = reviewImageMode;
-      if (mode === 'original') {
-        getPreprocPreviewMeta(file.dataUrl, PREPROC_PREVIEW_MAX_DIM, file.rotation).then((meta) => {
-          if (seq !== reviewPreviewSeq || reviewImageMode !== 'original') return;
-          if (badge) badge.textContent = formatPreprocMetaBadge(meta);
-        });
-        return;
-      }
-      if (mode === 'crop') {
-        getPreprocPreviewMeta(file.dataUrl, PREPROC_PREVIEW_MAX_DIM, file.rotation).then((meta) => {
-          if (seq !== reviewPreviewSeq || reviewImageMode !== 'crop') return;
-          if (badge) badge.textContent = formatPreprocMetaBadge(meta);
-          if (!meta || !cropCanvas) return;
-          return drawReviewPreprocCropCanvas(cropCanvas, file.dataUrl, meta).then((ok) => {
-            if (!ok || seq !== reviewPreviewSeq || reviewImageMode !== 'crop') return;
-            if (img) img.classList.add('hidden');
-            if (preprocImg) preprocImg.classList.add('hidden');
-            cropCanvas.classList.remove('hidden');
-          });
-        });
-        return;
-      }
-      // 전처리 결과: prepareImageForApi의 실제 출력(API 전송과 동일한 이미지)을 그대로 표시
-      prepareImageForApi(file.dataUrl, PREPROC_PREVIEW_MAX_DIM, file.rotation).then((prepared) => {
-        if (seq !== reviewPreviewSeq || reviewImageMode !== 'preproc' || !preprocImg) return;
-        preprocImg.src = `data:image/${prepared.format};base64,${prepared.base64Data}`;
-        preprocImg.classList.remove('hidden');
-        if (img) img.classList.add('hidden');
-        if (cropCanvas) cropCanvas.classList.add('hidden');
-        getPreprocPreviewMeta(file.dataUrl, PREPROC_PREVIEW_MAX_DIM, file.rotation).then((meta) => {
-          if (seq !== reviewPreviewSeq || reviewImageMode !== 'preproc') return;
-          if (badge) badge.textContent = formatPreprocMetaBadge(meta);
-        });
-      });
-    }
-
     function renderReviewPageContent() {
       const r = state.results[state.reviewIndex];
       if (!r) return;
@@ -4502,7 +4419,18 @@
       }
       tabsEl.innerHTML = pagesHtml.join('');
 
-      if (typeof refreshReviewImagePreview === 'function') refreshReviewImagePreview();
+      const file = r.pagesMap[state.reviewPage];
+      const img = document.getElementById('reviewImagePreview');
+      const missingBox = document.getElementById('reviewMissingPageBox');
+      if (file && !file.isBlankPlaceholder) {
+        img.classList.remove('hidden');
+        missingBox.classList.add('hidden');
+        img.src = file.dataUrl;
+        img.style.transform = `rotate(${file.rotation || 0}deg)`;
+      } else {
+        img.classList.add('hidden');
+        missingBox.classList.remove('hidden');
+      }
 
       const allPageQs = state.questions.filter(q => q.page === state.reviewPage);
       const flaggedPageQs = allPageQs.filter(q => isQuestionNeedsReview(q, r.answers[q.id]));
