@@ -9,6 +9,8 @@ const MAX_SINGLE_FILE_BYTES = 50 * 1024 * 1024; // 파일 1개 상한 50MB
 const ALLOWED_ORIGIN = "https://seunghwan-p.github.io";
 const CORS_METHODS = "GET, POST, PUT, PATCH, DELETE, OPTIONS";
 const CORS_ALLOW_HEADERS = "Content-Type, Authorization, TypeSafe-Danger-Zone-Images, X-Verify-Only, X-File-Name, X-File-Rotation, X-Preprocessed, X-Respondent-Id, X-Page-Num";
+// R2 에 저장할 수 있는 이미지 형식 화이트리스트(업로드·조회 모두 이 값만 사용)
+const ALLOWED_IMAGE_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"];
 const corsHeaders = {
   "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
   "Access-Control-Allow-Methods": CORS_METHODS,
@@ -127,6 +129,23 @@ function getBearerToken(request) {
   const h = request.headers.get("Authorization") || "";
   const m = /^Bearer\s+(.+)$/i.exec(h.trim());
   return m ? m[1].trim() : "";
+}
+
+// Content-Type 값을 이미지 화이트리스트 값으로 정규화한다(헤더라면 빈 문자열).
+function normalizeAllowedImageMime(value) {
+  const base = String(value || "").split(";")[0].trim().toLowerCase();
+  return ALLOWED_IMAGE_MIME_TYPES.includes(base) ? base : "";
+}
+
+// 파일 앞부분 매직 바이트(JPEG/PNG/WebP)로 실제 이미지 형식을 판별한다. 아니면 빈 문자열.
+function sniffImageMimeType(bytes) {
+  if (!bytes || bytes.length < 3) return "";
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+      && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) return "image/png";
+  if (bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+      && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return "image/webp";
+  return "";
 }
 
 // Bearer 세션 토큰 -> SHA-256 -> D1 sessions JOIN users (만료 체크)
@@ -585,6 +604,21 @@ async function handleProjects(request, env, url) {
         return jsonResponse({ error: "파일 1개 크기 상한(50MB)을 초과했습니다." }, 413);
       }
 
+      // Content-Type 화이트리스트(JPEG/PNG/WebP) + 매직 바이트 일치 확인
+      const rawContentType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+      const declaredMime = rawContentType ? normalizeAllowedImageMime(rawContentType) : "";
+      if (rawContentType && !declaredMime) {
+        return jsonResponse({ error: "허용되지 않는 파일 형식입니다. JPEG·PNG·WebP 이미지만 업로드할 수 있습니다." }, 415);
+      }
+      const sniffedMime = sniffImageMimeType(new Uint8Array(buf));
+      if (!sniffedMime) {
+        return jsonResponse({ error: "이미지 파일(JPEG·PNG·WebP) 내용을 확인할 수 없습니다." }, 415);
+      }
+      if (declaredMime && declaredMime !== sniffedMime) {
+        return jsonResponse({ error: "파일 내용과 Content-Type이 일치하지 않습니다." }, 415);
+      }
+      const mimeType = sniffedMime;
+
       // R2 전체 저장 용량 하드 한도(9GB) 체크
       const totalRow = await env.DB.prepare("SELECT COALESCE(SUM(size_bytes), 0) AS total FROM project_files").first();
       const totalBytes = Number(totalRow && totalRow.total) || 0;
@@ -596,7 +630,6 @@ async function handleProjects(request, env, url) {
         }, 413);
       }
 
-      const mimeType = ((request.headers.get("Content-Type") || "image/jpeg").split(";")[0].trim() || "image/jpeg").slice(0, 100);
       let fileName = "page.jpg";
       const rawName = request.headers.get("X-File-Name");
       if (rawName) {
@@ -663,10 +696,13 @@ async function handleProjects(request, env, url) {
       if (!row) return jsonResponse({ error: "파일을 찾을 수 없습니다." }, 404);
       const obj = await env.IMAGES_BUCKET.get(row.r2_key);
       if (!obj) return jsonResponse({ error: "R2에서 파일을 찾을 수 없습니다." }, 404);
+      const safeMime = normalizeAllowedImageMime(row.mime_type) || "image/jpeg";
       const headers = {
         ...corsHeaders,
-        "Content-Type": row.mime_type || (obj.httpMetadata && obj.httpMetadata.contentType) || "image/jpeg",
+        "Content-Type": safeMime,
         "Cache-Control": "private, max-age=86400",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox; default-src 'none'",
       };
       if (obj.size != null) headers["Content-Length"] = String(obj.size);
       return new Response(obj.body, { status: 200, headers });
