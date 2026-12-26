@@ -1323,7 +1323,7 @@
 
         return `
           <div class="bg-white border border-slate-200/80 rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-slate-300/90 transition-colors">
-            <div onclick="toggleQuestionExpand('${escapeHtml(q.id)}')" class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer select-none">
+            <div onclick="toggleQuestionExpand('${escapeInlineJsArg(q.id)}')" class="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer select-none">
               <div class="flex items-center gap-2.5 min-w-0">
                 <span class="px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-100 text-slate-700 shrink-0">${q.page}p</span>
                 <span class="text-sm font-semibold text-slate-900 truncate">${escapeHtml(q.title)}</span>
@@ -2434,7 +2434,7 @@
                   <span>누락 칸</span>
                 </div>
                 <div class="aspect-[3/4] rounded-lg border border-dashed border-rose-300 bg-white/70 flex items-center justify-center text-[11px] font-semibold text-rose-500 text-center px-1">빈 페이지<br>(누락 처리)</div>
-                <button onclick="removeUploadedPage('${p.file.id}')" class="w-full py-1 text-[11px] font-semibold text-rose-700 bg-white border border-rose-200 rounded-lg hover:bg-rose-100 transition-colors">× 빈 칸 빼기</button>
+                <button onclick="removeUploadedPage('${escapeInlineJsArg(p.file.id)}')" class="w-full py-1 text-[11px] font-semibold text-rose-700 bg-white border border-rose-200 rounded-lg hover:bg-rose-100 transition-colors">× 빈 칸 빼기</button>
               </div>
             `;
           }
@@ -2448,8 +2448,8 @@
                 <img src="${p.file.dataUrl || ''}"${p.file.serverFileId && !p.file.dataUrl ? ` data-r2-file-id="${p.file.id}"` : ''} alt="${p.pageNum}p" class="w-full h-full object-cover object-top" />
               </div>
               <div class="grid grid-cols-1 gap-1">
-                <button onclick="insertBlankPageBefore('${p.file.id}')" class="w-full py-1 text-[10px] font-semibold text-brand-700 bg-brand-50 border border-brand-200 rounded-lg hover:bg-brand-100 transition-colors">+ 앞에 빈 페이지</button>
-                <button onclick="removeUploadedPage('${p.file.id}')" class="w-full py-1 text-[10px] font-semibold text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 transition-colors">× 이 장 빼기</button>
+                <button onclick="insertBlankPageBefore('${escapeInlineJsArg(p.file.id)}')" class="w-full py-1 text-[10px] font-semibold text-brand-700 bg-brand-50 border border-brand-200 rounded-lg hover:bg-brand-100 transition-colors">+ 앞에 빈 페이지</button>
+                <button onclick="removeUploadedPage('${escapeInlineJsArg(p.file.id)}')" class="w-full py-1 text-[10px] font-semibold text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 transition-colors">× 이 장 빼기</button>
               </div>
             </div>
           `;
@@ -4247,7 +4247,7 @@
             const cls = active
               ? 'bg-brand-600 text-white border-brand-600 shadow-sm'
               : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50';
-            return `<button type="button" data-page-filter="${escapeHtml(value)}" aria-pressed="${active ? 'true' : 'false'}" onclick="setResultsPageFilter('${escapeHtml(value)}')" class="page-filter-pill px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap ${cls}">${escapeHtml(label)}</button>`;
+            return `<button type="button" data-page-filter="${escapeHtml(value)}" aria-pressed="${active ? 'true' : 'false'}" onclick="setResultsPageFilter('${escapeInlineJsArg(value)}')" class="page-filter-pill px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap ${cls}">${escapeHtml(label)}</button>`;
           };
           pageFilterBar.innerHTML = pillBtn('all', '전체') + distinctPages.map(p => pillBtn(p, `${p}p`)).join('');
         } else {
@@ -5245,7 +5245,7 @@
         const rereadTitle = !canReread
           ? '원본 페이지 이미지가 없어 재판독할 수 없습니다.'
           : (isRereading ? '판독 중...' : '이 문항만 다시 판독합니다.');
-        const rereadBtn = (label, force) => `<button type="button" onclick="rereadReviewQuestion('${escapeHtml(q.id)}'${force ? ", 'claude-sonnet-5-6'" : ''})" ${rereadDisabled ? 'disabled' : ''} title="${escapeHtml(rereadTitle)}" class="px-1.5 py-0.5 rounded border text-[10px] font-semibold leading-none whitespace-nowrap transition-colors ${rereadCls}">${isRereading ? '판독 중...' : label}</button>`;
+        const rereadBtn = (label, force) => `<button type="button" onclick="rereadReviewQuestion('${escapeInlineJsArg(q.id)}'${force ? ", 'claude-sonnet-5-6'" : ''})" ${rereadDisabled ? 'disabled' : ''} title="${escapeHtml(rereadTitle)}" class="px-1.5 py-0.5 rounded border text-[10px] font-semibold leading-none whitespace-nowrap transition-colors ${rereadCls}">${isRereading ? '판독 중...' : label}</button>`;
         const rereadButtons = (q.type === 'phone' || q.type === 'noul')
           ? rereadBtn('재판독', false) + rereadBtn('Sonnet 5.6', true)
           : rereadBtn('재판독', false);
@@ -5545,7 +5545,22 @@
     }
 
     function escapeHtml(str) {
-      return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    // 인라인 onclick 등 HTML 속성 안 JS 문자열 리터럴에 값을 넣을 때 사용한다.
+    // 1) JS 리터럴 이스케이프(\, ', ", 개행, U+2028/2029) → 2) HTML 속성 이스케이프로
+    //    브라우저가 엔티티를 복호화한 뒤에도 원래 따옴표로 탈출하지 못하게 한다.
+    function escapeInlineJsArg(str) {
+      const jsEscaped = String(str === null || str === undefined ? '' : str)
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, '\\u0027')
+        .replace(/"/g, '\\u0022')
+        .replace(/\r/g, '\\r')
+        .replace(/\n/g, '\\n')
+        .replace(/\u2028/g, '\\u2028')
+        .replace(/\u2029/g, '\\u2029');
+      return escapeHtml(jsEscaped);
     }
 
     // ---- Local Auto-Save (IndexedDB for state/results + files, localStorage only as legacy fallback) ----
