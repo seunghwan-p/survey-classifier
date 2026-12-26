@@ -6548,7 +6548,7 @@
     function scApplyProjectData(data) {
       const p = data.project || {};
       scApplyingProject = true;
-      scResetResultSyncState();
+      if (typeof scResetResultSyncState === 'function') scResetResultSyncState();
       try {
         const srvSettingsRaw = Object.assign({}, p.settings || {});
         const srvTotalPages = typeof srvSettingsRaw.totalPages === 'number' ? srvSettingsRaw.totalPages : null;
