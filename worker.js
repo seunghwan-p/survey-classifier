@@ -53,6 +53,20 @@ function jsonResponse(data, status = 200, extraHeaders = {}) {
   });
 }
 
+// AI 오류 원문(업스트림 응답 바디·스택)은 서버 로그에만 남기고,
+// 클라이언트에는 일반 문구와 상태 코드만 전달한다.
+function logAiError(label, err) {
+  try {
+    const raw = (err && (err.detail || err.rawBody)) || (err && err.stack) || err;
+    console.error(`[ai-error:${label}]`, typeof raw === "string" ? raw : JSON.stringify(raw));
+  } catch (e) {}
+}
+
+function aiErrorBody(status, label, err) {
+  logAiError(label, err);
+  return { error: `AI 처리 중 오류가 발생했습니다. (HTTP ${status})` };
+}
+
 function bytesToHex(bytes) {
   let out = "";
   for (let i = 0; i < bytes.length; i++) out += bytes[i].toString(16).padStart(2, "0");
@@ -925,9 +939,9 @@ export default {
               : (!isValidPhone || result.confidence < 90);
           }
         } catch (haikuErr) {
-          // Haiku 응답 JSON 파싱 실패 등에서는 Sonnet으로 폴백 시도, API 4xx/5xx는 그대로 반환 가능하되 500 계열은 폴백
+          // 응답 JSON 파싱 실패 등에서는 Sonnet으로 폴백 시도, API 4xx/5xx는 그대로 반환 가능하되 500 계열은 폴백
           if (haikuErr.status && haikuErr.status < 500) {
-            return jsonResponse({ error: haikuErr.message, detail: haikuErr.detail }, haikuErr.status);
+            return jsonResponse(aiErrorBody(haikuErr.status, "read-phone", haikuErr), haikuErr.status);
           }
           needEscalate = true;
         }
@@ -945,7 +959,7 @@ export default {
             escalated = true;
           } catch (sonnetErr) {
             if (!result) {
-              return jsonResponse({ error: sonnetErr.message, detail: sonnetErr.detail }, sonnetErr.status || 500);
+              return jsonResponse(aiErrorBody(sonnetErr.status || 500, "read-phone", sonnetErr), sonnetErr.status || 500);
             }
           }
         }
@@ -958,7 +972,7 @@ export default {
           escalated,
         }, 200);
       } catch (err) {
-        return jsonResponse({ error: `휴대전화 판독 실패: ${err.message}` }, 500);
+        return jsonResponse(aiErrorBody(500, "read-phone", err), 500);
       }
     }
 
@@ -1022,7 +1036,7 @@ export default {
           }
         } catch (haikuErr) {
           if (haikuErr.status && haikuErr.status < 500) {
-            return jsonResponse({ error: haikuErr.message, detail: haikuErr.detail }, haikuErr.status);
+            return jsonResponse(aiErrorBody(haikuErr.status, "read-text", haikuErr), haikuErr.status);
           }
           needEscalate = true;
         }
@@ -1040,7 +1054,7 @@ export default {
             escalated = true;
           } catch (sonnetErr) {
             if (!result) {
-              return jsonResponse({ error: sonnetErr.message, detail: sonnetErr.detail }, sonnetErr.status || 500);
+              return jsonResponse(aiErrorBody(sonnetErr.status || 500, "read-text", sonnetErr), sonnetErr.status || 500);
             }
           }
         }
@@ -1053,7 +1067,7 @@ export default {
           escalated,
         }, 200);
       } catch (err) {
-        return jsonResponse({ error: `주관식 판독 실패: ${err.message}` }, 500);
+        return jsonResponse(aiErrorBody(500, "read-text", err), 500);
       }
     }
 
@@ -1162,7 +1176,7 @@ export default {
 
         const claudeText = await claudeResp.text();
         if (!claudeResp.ok) {
-          return jsonResponse({ error: `Claude API 오류 (${claudeResp.status})`, detail: claudeText }, claudeResp.status);
+          return jsonResponse(aiErrorBody(claudeResp.status, "extract-template", { detail: claudeText }), claudeResp.status);
         }
 
         const claudeData = JSON.parse(claudeText);
@@ -1194,7 +1208,8 @@ export default {
           template: templateObj,
         }, 200);
       } catch (err) {
-        return jsonResponse({ error: `템플릿 추출 실패: ${err.message}` }, err.isTimeout ? 504 : 500);
+        const status = err && err.isTimeout ? 504 : 500;
+        return jsonResponse(aiErrorBody(status, "extract-template", err), status);
       }
     }
 
@@ -1257,9 +1272,7 @@ export default {
         }, 200);
       } catch (err) {
         const status = err && err.isTimeout ? 504 : (err && err.status && err.status >= 400 ? 502 : 500);
-        const payload = { ok: false, error: `객관식 검증 실패: ${err.message}` };
-        if (err && err.detail) payload.detail = err.detail;
-        return jsonResponse(payload, status);
+        return jsonResponse({ ok: false, ...aiErrorBody(status, "verify-choices", err) }, status);
       }
     }
 
@@ -1314,7 +1327,7 @@ export default {
         },
       });
     } catch (err) {
-      return jsonResponse({ error: err.message }, 500);
+      return jsonResponse(aiErrorBody(500, "typesafe-proxy", err), 500);
     }
   },
 };
