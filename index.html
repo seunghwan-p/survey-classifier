@@ -11,9 +11,9 @@
   <!-- Lucide Icons -->
   <script src="https://unpkg.com/lucide@1.96.0/dist/umd/lucide.min.js" integrity="sha384-pCpzBAhbUvzob+JhWwO2IDuVvjbxosYZPe/7lSsOKZkaFA1ZrCfu4oSgZrj69AXt" crossorigin="anonymous"></script>
   <!-- SheetJS for Excel (.xlsx) Export -->
-  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" integrity="sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw" crossorigin="anonymous"></script>
   <!-- PDF.js for Bulk Multi-page PDF Splitting -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" integrity="sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e" crossorigin="anonymous"></script>
   <script>
     if (window.pdfjsLib) {
       pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -780,7 +780,7 @@
         </div>
 
         <!-- Right: Questions + Memo -->
-        <div class="lg:col-span-6 overflow-y-auto p-5 space-y-4 bg-white">
+        <div id="reviewRightPanel" class="lg:col-span-6 overflow-y-auto p-5 space-y-4 bg-white">
           <div class="space-y-1.5">
             <div class="flex items-center justify-between">
               <h4 class="text-xs font-bold tracking-tight text-slate-600" id="reviewPageQuestionsTitle">1페이지 판정 문항</h4>
@@ -801,7 +801,7 @@
       </div>
 
       <!-- Footer -->
-      <div class="px-5 py-3 border-t border-slate-200/80 bg-slate-50/70 flex items-center justify-between gap-3 shrink-0">
+      <div class="px-5 py-3 border-t border-slate-200/80 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
         <div class="flex items-center gap-2">
           <button onclick="deleteReviewRespondent()" title="이 응답자의 분류 결과만 삭제합니다" class="px-3 py-2 text-xs sm:text-sm font-semibold text-rose-600 bg-white border border-rose-200 rounded-xl hover:bg-rose-50 transition-colors">
             응답자 삭제
@@ -810,9 +810,8 @@
             저장 후 닫기
           </button>
         </div>
-        <button onclick="saveReview(true)" class="inline-flex items-center gap-1.5 px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-slate-900 rounded-xl hover:bg-slate-800 transition-colors shadow-sm">
-          <span>저장 후 다음 검수 건으로</span>
-          <i data-lucide="arrow-right" class="w-4 h-4"></i>
+        <button id="reviewNextBtn" type="button" onclick="advanceReview()" class="inline-flex w-full sm:w-auto items-center justify-center gap-1.5 px-4 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-slate-900 rounded-xl hover:bg-slate-800 transition-colors shadow-sm whitespace-nowrap">
+          <span id="reviewNextBtnLabel">저장 후 다음 응답자 →</span>
         </button>
       </div>
     </div>
@@ -932,6 +931,11 @@
           <p class="text-xs font-bold text-rose-800">보고서를 생성하지 못했습니다</p>
           <p id="reportErrorText" class="text-xs text-rose-700 mt-0.5 break-words"></p>
         </div>
+      </div>
+
+      <!-- Output token cap warning (truncated === true 일 때만 노출) -->
+      <div id="reportTruncatedBanner" class="hidden mx-5 mt-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 flex items-start gap-2.5 shrink-0" role="status">
+        <p id="reportTruncatedText" class="text-xs font-medium text-amber-800 leading-relaxed break-words">⚠️ 보고서가 출력 길이 상한(16,384 토큰)에 닿아 일부가 잘렸을 수 있어요.</p>
       </div>
 
       <!-- Rendered Markdown Report -->
@@ -5624,7 +5628,7 @@
     }
 
     // ---- AI 설문 분석 보고서 (1단계 결정론적 통계·교차분석 → 2단계 Sonnet 5.6 보고서) ----
-    const REPORT_GENERATE_TIMEOUT_MS = 95000;
+    const REPORT_GENERATE_TIMEOUT_MS = 125000;
     const REPORT_MAX_PAYLOAD_CHARS = 400 * 1024;
     const REPORT_SUBJECTIVE_MAX_ITEMS = 600;
     const REPORT_SUBJECTIVE_MAX_CHARS = 200;
@@ -5660,7 +5664,7 @@
     const REPORT_STYLE_LABELS = { executive: '경영진용', research: '연구용' };
     const REPORT_STYLE_ACTIVE_CLS = 'px-3 py-1.5 rounded-lg bg-white text-indigo-700 shadow-sm transition-colors whitespace-nowrap';
     const REPORT_STYLE_IDLE_CLS = 'px-3 py-1.5 rounded-lg text-slate-500 hover:text-slate-700 transition-colors whitespace-nowrap';
-    const REPORT_FOLLOWUP_TIMEOUT_MS = 95000;
+    const REPORT_FOLLOWUP_TIMEOUT_MS = 125000;
     const REPORT_FOLLOWUP_MAX_TURNS = 4;
     const REPORT_FOLLOWUP_ITEM_MAX_CHARS = 4000;
     const REPORT_FOLLOWUP_PLACEHOLDER_QA = '예: 음향제작과만 불만 TOP 3 뽑아 줘 / 5줄 요약으로 줄여 줘';
@@ -5694,6 +5698,7 @@
       followupTurns: [],
       followupRunning: false,
       followupMode: 'qa',
+      truncated: false,
     };
 
     function reportRound(n, digits) {
@@ -7173,6 +7178,7 @@
           reportState.usage = data.usage && typeof data.usage === 'object' ? data.usage : null;
           reportState.generatedAt = revisedAt;
           reportState.lastDurationMs = Date.now() - startedAt;
+          reportState.truncated = data.truncated === true;
           reportState.savedFromD1 = Boolean(data.saved === true && data.reportId);
           reportState.savedReportId = data.saved === true && data.reportId ? String(data.reportId) : '';
           const metaObj = analysis && analysis.meta && typeof analysis.meta === 'object' ? analysis.meta : {};
@@ -7224,8 +7230,8 @@
         let msg = err && err.message ? String(err.message) : (isRevise ? '보고서 수정에 실패했습니다.' : '후속 질문에 실패했습니다.');
         if (name === 'TimeoutError' || name === 'AbortError') {
           msg = isRevise
-            ? '보고서 수정 응답이 시간 초과(95초)로 중단되었습니다. 잠시 후 다시 시도해 주세요.'
-            : '후속 질문 응답이 시간 초과(95초)로 중단되었습니다. 잠시 후 다시 시도해 주세요.';
+            ? '보고서 수정 응답이 시간 초과(125초)로 중단되었습니다. 잠시 후 다시 시도해 주세요.'
+            : '후속 질문 응답이 시간 초과(125초)로 중단되었습니다. 잠시 후 다시 시도해 주세요.';
         } else if (name === 'TypeError') {
           msg = '서버에 연결하지 못했습니다. 네트워크와 로그인 상태를 확인해 주세요.';
         }
@@ -7415,6 +7421,7 @@
       reportState.followupMode = 'qa';
       reportState.savedMeta = meta;
       reportState.selectedStyle = meta && meta.style === 'research' ? 'research' : 'executive';
+      reportState.truncated = Boolean(meta && meta.truncated === true);
       if (meta && meta.projectName) reportState.projectName = String(meta.projectName);
       reportState.savedReportId = r.id || '';
       reportState.savedFromD1 = true;
@@ -7575,6 +7582,8 @@
       if (metaEl) { metaEl.classList.add('hidden'); metaEl.textContent = ''; }
       if (errorText) errorText.textContent = message;
       if (errorBox) errorBox.classList.remove('hidden');
+      const truncBannerErr = document.getElementById('reportTruncatedBanner');
+      if (truncBannerErr) truncBannerErr.classList.add('hidden');
       reportState.savedFromD1 = false;
       reportState.savedReportId = '';
       updateReportSavedBadge();
@@ -7591,6 +7600,8 @@
       const content = document.getElementById('reportContent');
       const metaEl = document.getElementById('reportFooterMeta');
       if (errorBox) errorBox.classList.add('hidden');
+      const truncBanner = document.getElementById('reportTruncatedBanner');
+      if (truncBanner) truncBanner.classList.toggle('hidden', reportState.truncated !== true);
       if (content) content.innerHTML = renderReportMarkdown(reportState.markdown);
       if (metaEl) {
         metaEl.textContent = buildReportFooterInfo({
@@ -7631,6 +7642,7 @@
       reportState.followupTurns = [];
       reportState.followupRunning = false;
       reportState.followupMode = 'qa';
+      reportState.truncated = false;
       const errorBox = document.getElementById('reportErrorBox');
       if (errorBox) errorBox.classList.add('hidden');
       hideReportStartPanel();
@@ -7679,6 +7691,7 @@
       reportState.lastReportAnalysis = null;
       reportState.followupTurns = [];
       reportState.followupRunning = false;
+      reportState.truncated = false;
       hideReportStartPanel();
       updateReportSavedBadge();
       renderReportFollowupThread();
@@ -7709,6 +7722,7 @@
       reportState.followupTurns = [];
       reportState.followupRunning = false;
       reportState.followupMode = 'qa';
+      reportState.truncated = false;
       updateReportSavedBadge();
       updateReportActionButtons();
       renderReportFollowupThread();
@@ -7754,6 +7768,7 @@
         reportState.usage = data.usage || null;
         reportState.generatedAt = data.generatedAt || new Date().toISOString();
         reportState.lastDurationMs = Date.now() - startedAt;
+        reportState.truncated = data.truncated === true;
         reportState.savedFromD1 = Boolean(savedCtx && data.saved === true);
         reportState.savedReportId = reportState.savedFromD1 && data.reportId ? String(data.reportId) : '';
         if (typeof scRefreshClaudeBalanceChip === 'function') scRefreshClaudeBalanceChip();
@@ -7782,7 +7797,7 @@
         const name = err && err.name ? String(err.name) : '';
         let msg = err && err.message ? String(err.message) : '보고서를 생성하지 못했습니다.';
         if (name === 'TimeoutError' || name === 'AbortError') {
-          msg = 'AI 보고서 작성이 시간 초과(95초)로 중단되었습니다. 잠시 후 다시 생성해 주세요.';
+          msg = 'AI 보고서 작성이 시간 초과(125초)로 중단되었습니다. 잠시 후 다시 생성해 주세요.';
         } else if (name === 'TypeError') {
           msg = '서버에 연결하지 못했습니다. 네트워크와 로그인 상태를 확인해 주세요.';
         }
@@ -7958,6 +7973,7 @@
       // 문항 카드를 다시 그리기 전에 열려 있는 커스텀 드롭다운을 닫는다.
       if (typeof openDropdownInstance !== 'undefined' && openDropdownInstance) openDropdownInstance.close();
       renderModelSummaryUI();
+      if (typeof updateReviewNextButton === 'function') updateReviewNextButton();
 
       const tabsEl = document.getElementById('reviewPageTabs');
       const pagesHtml = [];
@@ -8057,8 +8073,9 @@
         const rereadButtons = (q.type === 'phone' || q.type === 'noul')
           ? rereadBtn('재판독', false) + rereadBtn('Sonnet 5.6', true)
           : rereadBtn('재판독', false);
+        const isFlaggedQ = isQuestionNeedsReview(q, r.answers[q.id]);
         return `
-          <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+          <div id="reviewQC_${q.id}" data-review-qid="${escapeHtml(q.id)}" data-review-flagged="${isFlaggedQ ? '1' : '0'}" class="bg-slate-50 border ${isFlaggedQ ? 'border-amber-300' : 'border-slate-200'} rounded-xl p-3.5">
             <div class="flex flex-col gap-1.5 mb-2">
               <label class="text-xs font-bold text-slate-800 leading-snug">${escapeHtml(q.title)} <span class="text-slate-400 font-mono font-normal">(${q.id})</span></label>
               <div class="flex items-center justify-start gap-1.5 flex-wrap">
@@ -8252,15 +8269,21 @@
       r.memo = document.getElementById('reviewMemoInput').value;
     }
 
-    function saveReview(moveNext) {
-      const r = state.results[state.reviewIndex];
+    // 검수 저장의 단일 경로: 현재 입력 반영 → 상태 확정 → 로컬/D1 저장 → 대시보드 갱신.
+    function persistReview(r, showSavedToast = true) {
       if (!r) return;
       commitCurrentReviewInputs();
       r.status = r.missingPages.length > 0 ? '페이지 누락' : '완료';
       saveMetaToLocal();
       if (typeof scQueueResultPut === 'function') scQueueResultPut(r, { immediate: true });
       renderDashboard();
-      showToast(`응답자 ${r.respondentId} 검수 내용이 저장되었습니다.`, 'success');
+      if (showSavedToast) showToast(`응답자 ${r.respondentId} 검수 내용이 저장되었습니다.`, 'success');
+    }
+
+    function saveReview(moveNext) {
+      const r = state.results[state.reviewIndex];
+      if (!r) return;
+      persistReview(r);
 
       if (moveNext) {
         const nextIdx = state.results.findIndex((item, i) => i > state.reviewIndex && item.status !== '완료');
@@ -8269,6 +8292,114 @@
         else closeReviewPanel();
       } else {
         closeReviewPanel();
+      }
+    }
+
+    // ---- 연속 검수 흐름: 현재 응답자의 다음 검수 필요 페이지 → 저장 후 다음 응답자 → 저장하고 완료 ----
+    // 응답자 r 안에서 검수 필요 문항이 1개 이상 있는 페이지 번호를 오름차순으로 돌려준다 (페이지 탭 배지와 같은 기준).
+    function getReviewFlaggedPages(r) {
+      if (!r) return [];
+      const answers = r.answers || {};
+      const questionPages = state.questions.map(q => Number(q.page) || 0);
+      const maxPage = Math.max(Number(r.expectedPages) || 0, ...questionPages, 0);
+      const pages = [];
+      for (let p = 1; p <= maxPage; p++) {
+        if (state.questions.some(q => q.page === p && isQuestionNeedsReview(q, answers[q.id]))) pages.push(p);
+      }
+      return pages;
+    }
+
+    // 현재 응답자 다음 순서의 '완료되지 않은' 응답자를 찾는다. 뒤에 없으면 앞쪽에서 찾는다(중간 응답자부터 열었을 때 대비).
+    function findNextPendingReviewRespondentIndex(fromIdx) {
+      const list = state.results || [];
+      for (let i = fromIdx + 1; i < list.length; i++) {
+        if (list[i] && list[i].status !== '완료') return i;
+      }
+      for (let i = 0; i < fromIdx; i++) {
+        if (list[i] && list[i].status !== '완료') return i;
+      }
+      return -1;
+    }
+
+    function computeReviewNextAction() {
+      const r = state.results[state.reviewIndex];
+      if (!r) return null;
+      const flaggedPages = getReviewFlaggedPages(r);
+      const currentPage = Number(state.reviewPage) || 1;
+      const nextFlaggedPage = flaggedPages.find(p => p > currentPage);
+      if (typeof nextFlaggedPage === 'number') {
+        const k = flaggedPages.indexOf(nextFlaggedPage) + 1;
+        return { mode: 'nextPage', page: nextFlaggedPage, flaggedPages, label: `다음 검수 (${k}/${flaggedPages.length}) →` };
+      }
+      const nextIdx = findNextPendingReviewRespondentIndex(state.reviewIndex);
+      if (nextIdx !== -1) {
+        return { mode: 'nextRespondent', nextIndex: nextIdx, flaggedPages, label: '저장 후 다음 응답자 →' };
+      }
+      return { mode: 'complete', flaggedPages, label: '저장하고 완료' };
+    }
+
+    function updateReviewNextButton() {
+      const btn = document.getElementById('reviewNextBtn');
+      const labelEl = document.getElementById('reviewNextBtnLabel');
+      if (!btn && !labelEl) return;
+      const action = computeReviewNextAction();
+      if (!action) return;
+      if (labelEl) labelEl.textContent = action.label;
+      if (btn) {
+        btn.dataset.reviewAction = action.mode;
+        if (action.mode === 'nextPage') btn.dataset.reviewPage = String(action.page);
+        else delete btn.dataset.reviewPage;
+        if (action.mode === 'nextRespondent') btn.dataset.reviewNextIndex = String(action.nextIndex);
+        else delete btn.dataset.reviewNextIndex;
+      }
+    }
+
+    // 오른쪽 문항 패널을 해당 페이지의 첫 검수 필요 문항 카드 위치로 부드럽게 스크롤한다.
+    function scrollReviewToFirstFlaggedQuestion(pageNum) {
+      const r = state.results[state.reviewIndex];
+      const container = document.getElementById('reviewRightPanel');
+      if (!r || !container) return;
+      const answers = r.answers || {};
+      const flaggedQ = state.questions.find(q => q.page === pageNum && isQuestionNeedsReview(q, answers[q.id]));
+      const el = flaggedQ ? document.getElementById(`reviewQC_${flaggedQ.id}`) : null;
+      if (!el) return;
+      const cRect = container.getBoundingClientRect();
+      const eRect = el.getBoundingClientRect();
+      const top = Math.max(0, container.scrollTop + (eRect.top - cRect.top) - 10);
+      if (typeof container.scrollTo === 'function') container.scrollTo({ top, behavior: 'smooth' });
+      else container.scrollTop = top;
+    }
+
+    function advanceReview() {
+      const r = state.results[state.reviewIndex];
+      if (!r) return;
+      const action = computeReviewNextAction();
+      if (!action) return;
+      const scrollToFlagged = (pageNum) => {
+        if (typeof scrollReviewToFirstFlaggedQuestion !== 'function') return;
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => scrollReviewToFirstFlaggedQuestion(pageNum));
+        else scrollReviewToFirstFlaggedQuestion(pageNum);
+      };
+
+      if (action.mode === 'nextPage') {
+        commitCurrentReviewInputs();
+        state.reviewPage = action.page;
+        renderReviewPageContent();
+        scrollToFlagged(action.page);
+        return;
+      }
+
+      // 마지막 검수 페이지(또는 남은 검수 페이지 없음): 기존 saveReview와 같은 저장 경로로 저장한다.
+      persistReview(r, action.mode !== 'complete');
+      if (action.mode === 'nextRespondent') {
+        const nextIdx = action.nextIndex;
+        const nextR = state.results[nextIdx];
+        openReviewPanel(nextIdx);
+        scrollToFlagged(state.reviewPage);
+        if (nextR) showToast(`응답자 ${r.respondentId} 저장 완료 · 응답자 ${nextR.respondentId} 검수로 이동`, 'success');
+      } else {
+        closeReviewPanel();
+        showToast(`응답자 ${r.respondentId} 검수 내용을 저장하고 검수를 마쳤습니다.`, 'success');
       }
     }
 

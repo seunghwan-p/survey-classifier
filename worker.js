@@ -1,8 +1,14 @@
 const CLAUDE_FETCH_TIMEOUT_MS = 30000; // /read-phone, /read-text, /read-number (Haiku/Sonnet 호출당 30초)
 const EXTRACT_TEMPLATE_FETCH_TIMEOUT_MS = 45000; // /extract-template (다중 페이지 이미지 분석 45초)
-const GENERATE_REPORT_FETCH_TIMEOUT_MS = 90000; // /generate-report (2단계 AI 분석 보고서 작성 90초)
+const GENERATE_REPORT_FETCH_TIMEOUT_MS = 120000; // /generate-report (2단계 AI 분석 보고서 작성 120초 · 출력 상한 16,384 토큰)
 const GENERATE_REPORT_MAX_BODY_CHARS = 400 * 1024; // /generate-report 요청 본문 상한 400KB
 const OPTION_LABEL_MAX_CHARS = 60; // 템플릿 내부 보기 라벨(optionLabels) 최대 길이
+
+// /verify-choices 복수선택(multiSelect) 문항: Haiku 5.5 1차 판독의 신뢰도가 이 값(0~100) 미만이거나 판독불가일 때만 Sonnet 5.6으로 2차 승격한다.
+// 2026-12-29 실측(4페이지)에서 Haiku 5.5가 60~62% 신뢰도로 4/4 정답이었고 Sonnet 재판독은 비용이 약 20배 든다.
+// 85 미만 전부를 승격하면 55~84% 구간의 정답까지 비싸게 재확인하게 되므로 55 미만만 승격한다.
+// UI의 choiceThreshold(0.85)는 그대로라 55~84% 답은 검수 필요로 남아 사람이 확인한다.
+const MULTISELECT_ESCALATE_CONF_THRESHOLD = 55;
 
 // ---- AI 분석 보고서 D1 저장(project_reports) 상수 ----
 const PROJECT_REPORTS_LIST_LIMIT = 20; // 프로젝트별 최신 보고서 목록 최대 20개
@@ -17,7 +23,7 @@ const CLAUDE_PRICING_USD_PER_M = {
 };
 const REPORT_MODEL_ALLOWLIST = ["claude-sonnet-5-6", "claude-opus-5-6"];
 const DEFAULT_REPORT_MODEL = "claude-sonnet-5-6";
-const REPORT_FOLLOWUP_FETCH_TIMEOUT_MS = 90000; // /report-followup (후속 질문 90초)
+const REPORT_FOLLOWUP_FETCH_TIMEOUT_MS = 120000; // /report-followup (후속 질문·보고서 수정 120초 · 수정 출력 상한 16,384 토큰)
 const REPORT_FOLLOWUP_MAX_BODY_CHARS = 450 * 1024; // /report-followup 요청 본문 상한 450KB
 const REPORT_FOLLOWUP_QUESTION_MAX_CHARS = 1000; // 후속 질문 최대 1000자
 const REPORT_FOLLOWUP_HISTORY_MAX_TURNS = 6; // 프롬프트에 넣는 최근 Q&A 메시지 최대 수
@@ -2308,7 +2314,7 @@ export default {
       }
     }
 
-    // 객관식 교차검증 엔드포인트 (claude-haiku-5-5 고정, 2차 Sonnet 에스컬레이션 없음)
+    // 객관식 교차검증 엔드포인트 (claude-haiku-5-5 1차 판독, 저신뢰·판독불가 multiSelect 문항만 claude-sonnet-5-6 2차 승격)
     if (pathname === "/verify-choices") {
       if (!env.ANTHROPIC_API_KEY) {
         return jsonResponse({ ok: false, error: "Worker에 ANTHROPIC_API_KEY 시크릿이 설정되어 있지 않습니다." }, 503);
@@ -2421,9 +2427,10 @@ export default {
         };
         const answers = buildAnswers(sanitizedQuestions, rawAnswers);
 
-        // 복수선택(multiSelect) 문항만 Haiku 1차 판독이 저신뢰(<85) 또는 판독불가면 Sonnet 5.6으로 2차 판독한다. 단일선택은 승격하지 않는다.
+        // 복수선택(multiSelect) 문항만 Haiku 1차 판독이 저신뢰(<MULTISELECT_ESCALATE_CONF_THRESHOLD, 55) 또는 판독불가면 Sonnet 5.6으로 2차 판독한다. 단일선택은 승격하지 않는다.
+        // 근거: 2026-12-29 실측 4페이지에서 Haiku가 60~62% 신뢰도로 4/4 정답, Sonnet은 약 20배 비쌈. 55~84%는 UI choiceThreshold(85%)가 검수 필요로 표시한다.
         const escalationQuestions = sanitizedQuestions.filter((q) => q.multiSelect === true
-          && (answers[q.id].value === "판독불가" || answers[q.id].confidence < 85));
+          && (answers[q.id].value === "판독불가" || answers[q.id].confidence < MULTISELECT_ESCALATE_CONF_THRESHOLD));
         let escalated = false;
         let sonnetUsage = null;
 
@@ -2541,7 +2548,7 @@ export default {
           },
           body: JSON.stringify({
             model: reportChosenModel,
-            max_tokens: 8192,
+            max_tokens: 16384,
             system: reportCachedPrefix.system,
             messages: [{
               role: "user",
@@ -2564,6 +2571,8 @@ export default {
         } catch (e) {
           claudeData = null;
         }
+        // 출력 토큰 상한(16,384)에 닿아 응답이 중간에 잘렸으면 클라이언트에 truncated:true 로 알린다.
+        const truncated = Boolean(claudeData && claudeData.stop_reason === "max_tokens");
         const reportUsagePre = (claudeData && claudeData.usage) || null;
         await deductClaudeBalance(env.DB, reportChosenModel, reportUsagePre, aiUser.id);
         const rawMarkdown = (claudeData && Array.isArray(claudeData.content) ? claudeData.content : [])
@@ -2589,6 +2598,7 @@ export default {
           model: reportModel,
           usage: reportUsage,
           generatedAt: reportGeneratedAt,
+          truncated,
         };
 
         // projectId가 있으면 인증된 사용자 본인 소유 프로젝트인지 엄격히 확인한 뒤 D1에 자동 저장한다.
@@ -2621,6 +2631,7 @@ export default {
                 questionCount: Number(analysisMeta.questionCount) || 0,
                 style: reportStyle,
               };
+              if (truncated) reportMeta.truncated = true;
               await env.DB
                 .prepare("INSERT INTO project_reports (id, project_id, user_id, markdown, model, usage_json, cost_usd, duration_ms, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 .bind(
@@ -2754,7 +2765,7 @@ export default {
           },
           body: JSON.stringify({
             model: followupModel,
-            max_tokens: isReviseMode ? 8192 : 4096,
+            max_tokens: isReviseMode ? 16384 : 4096,
             system: cachedPrefix.system,
             messages: [{
               role: "user",
@@ -2776,6 +2787,8 @@ export default {
         } catch (e) {
           claudeData = null;
         }
+        // 출력 토큰 상한(수정 16,384 / Q&A 4,096)에 닿아 잘렸으면 truncated:true 로 알린다.
+        const truncated = Boolean(claudeData && claudeData.stop_reason === "max_tokens");
         const rawAnswer = (claudeData && Array.isArray(claudeData.content) ? claudeData.content : [])
           .filter((b) => b && b.type === "text" && typeof b.text === "string")
           .map((b) => b.text)
@@ -2818,6 +2831,7 @@ export default {
                   revised: true,
                   style: reviseStyle,
                 };
+                if (truncated) reportMeta.truncated = true;
                 const revisedAt = new Date().toISOString();
                 await env.DB
                   .prepare("INSERT INTO project_reports (id, project_id, user_id, markdown, model, usage_json, cost_usd, duration_ms, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
@@ -2852,6 +2866,7 @@ export default {
             costUsd,
             saved,
             reportId,
+            truncated,
           }, 200);
         }
         return jsonResponse({
@@ -2860,6 +2875,7 @@ export default {
           model: followupModel,
           usage: followupUsage,
           costUsd,
+          truncated,
         }, 200);
       } catch (err) {
         const status = err && err.isTimeout ? 504 : 500;
