@@ -8,14 +8,14 @@ const OPTION_LABEL_MAX_CHARS = 60; // 템플릿 내부 보기 라벨(optionLabel
 const PROJECT_REPORTS_LIST_LIMIT = 20; // 프로젝트별 최신 보고서 목록 최대 20개
 // ---- Claude 단가표(USD / 1M tokens, Anthropic 공식 문서 기준) ----
 // Sonnet 5.6: 입력 $2 / 출력 $10, 5분 캐시 쓰기 1.25×($2.50), 캐시 읽기 0.05×($0.10)
-// Fable  5.2: 입력 $8 / 출력 $40, 5분 캐시 쓰기 1.25×($10.00), 캐시 읽기 0.025×($0.20)
+// Opus   5.6: 입력 $4 / 출력 $20, 5분 캐시 쓰기 1.25×($5.00), 캐시 읽기 0.05×($0.20)
 // Haiku  5.5: 입력 $0.10 / 출력 $0.50, 5분 캐시 쓰기 1.25×($0.125), 캐시 읽기 0.10×($0.01)
 const CLAUDE_PRICING_USD_PER_M = {
   "claude-sonnet-5-6": { input: 2.0, output: 10.0, cacheWrite: 2.5, cacheRead: 0.1 },
-  "claude-fable-5-2": { input: 8.0, output: 40.0, cacheWrite: 10.0, cacheRead: 0.2 },
+  "claude-opus-5-6": { input: 4.0, output: 20.0, cacheWrite: 5.0, cacheRead: 0.2 },
   "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.01 },
 };
-const REPORT_MODEL_ALLOWLIST = ["claude-sonnet-5-6", "claude-fable-5-2"];
+const REPORT_MODEL_ALLOWLIST = ["claude-sonnet-5-6", "claude-opus-5-6"];
 const DEFAULT_REPORT_MODEL = "claude-sonnet-5-6";
 const REPORT_FOLLOWUP_FETCH_TIMEOUT_MS = 90000; // /report-followup (후속 질문 90초)
 const REPORT_FOLLOWUP_MAX_BODY_CHARS = 450 * 1024; // /report-followup 요청 본문 상한 450KB
@@ -2239,7 +2239,7 @@ export default {
         if (reqData.model !== undefined && reqData.model !== null && reqData.model !== "") {
           const requestedModel = reqData.model;
           if (typeof requestedModel !== "string" || !REPORT_MODEL_ALLOWLIST.includes(requestedModel)) {
-            return jsonResponse({ error: "지원하지 않는 모델입니다. (지원: claude-sonnet-5-6, claude-fable-5-2)" }, 400);
+            return jsonResponse({ error: "지원하지 않는 모델입니다. (지원: claude-sonnet-5-6, claude-opus-5-6)" }, 400);
           }
           reportChosenModel = requestedModel;
         }
@@ -2364,7 +2364,7 @@ export default {
       }
     }
 
-    // 보고서 후속 질문 엔드포인트 (Sonnet 5.6 / Fable 5.2)
+    // 보고서 후속 질문 엔드포인트 (Sonnet 5.6 / Opus 5.6)
     // /generate-report 와 완전히 동일한 system + Stage-1 analysis 캐시 접두사를 먼저 보내 5분 내 캐시 적중(입력 할인)을 받는다.
     if (pathname === "/report-followup") {
       if (!env.ANTHROPIC_API_KEY) {
@@ -2403,7 +2403,7 @@ export default {
         if (reqData.model !== undefined && reqData.model !== null && reqData.model !== "") {
           const requestedModel = reqData.model;
           if (typeof requestedModel !== "string" || !REPORT_MODEL_ALLOWLIST.includes(requestedModel)) {
-            return jsonResponse({ error: "지원하지 않는 모델입니다. (지원: claude-sonnet-5-6, claude-fable-5-2)" }, 400);
+            return jsonResponse({ error: "지원하지 않는 모델입니다. (지원: claude-sonnet-5-6, claude-opus-5-6)" }, 400);
           }
           followupModel = requestedModel;
         }

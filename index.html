@@ -81,6 +81,37 @@
     .cd-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; }
     .cd-scroll::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
 
+    /* 커스텀 드롭다운은 열릴 때 document.body로 옮겨 position: fixed 로 띄운다.
+       검수 모달의 스크롤 영역(overflow-y: auto)이나 스캔 사진 영역(z-index)에 잘리거나 가려지지 않는다. */
+    .cd-menu.cd-fixed:not(.hidden) {
+      display: flex;
+      flex-direction: column;
+    }
+    .cd-menu.cd-fixed > .cd-scroll {
+      flex: 0 1 auto;
+      min-height: 0;
+    }
+    /* 모바일(<640px): 화면 하단에 붙는 뷰포트 안전 시트 (항상 화면 안에 완전히 보임) */
+    .cd-menu.cd-sheet:not(.hidden) {
+      display: flex;
+      flex-direction: column;
+    }
+    .cd-menu.cd-sheet {
+      border-radius: 1rem;
+    }
+    .cd-menu.cd-sheet > .cd-scroll {
+      flex: 1 1 auto;
+      max-height: none;
+      min-height: 0;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior: contain;
+    }
+    .cd-menu.cd-sheet [role="option"] {
+      padding-top: 0.7rem;
+      padding-bottom: 0.7rem;
+    }
+
     /* 결과 표: border-collapse는 iOS Safari에서 sticky 열과 가로 스크롤이 스크롤 컨테이너 밖으로 새므로
        border-separate + 셀별 아래 테두리로 같은 모양을 유지한다. */
     #resultsTableHead th { border-bottom: 1px solid #e2e8f0; }
@@ -490,7 +521,7 @@
                 <i data-lucide="file-text" class="w-3.5 h-3.5 text-slate-500"></i>
                 CSV
               </button>
-              <button onclick="generateReportFromResults()" id="generateReportBtn" class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition-colors shadow-sm disabled:opacity-50 disabled:cursor-not-allowed" title="1단계 통계·교차분석 → 2단계 AI(Sonnet 5.6) 분석 보고서를 버튼 한 번으로 생성합니다">
+              <button onclick="generateReportFromResults()" id="generateReportBtn" class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition-colors shadow-sm disabled:opacity-50 disabled:cursor-not-allowed" title="모델을 고르고 1단계 통계·교차분석 → 2단계 AI 분석 보고서를 생성합니다">
                 <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
                 보고서 생성
               </button>
@@ -832,7 +863,7 @@
             <select id="reportSavedSelect" onchange="onSavedReportSelectChange(this.value)" class="hidden max-w-[170px] px-2 py-1 text-[11px] font-medium text-slate-600 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400" title="저장된 보고서 선택"></select>
             <select id="reportModelSelect" onchange="onReportModelSelectChange(this.value)" class="max-w-[190px] px-2 py-1 text-[11px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400" title="보고서·후속 질문에 사용할 Claude 모델" aria-label="보고서 모델">
               <option value="claude-sonnet-5-6">Sonnet 5.6 (기본 · 약 300원)</option>
-              <option value="claude-fable-5-2">Fable 5.2 (최상위 · 약 1,200원)</option>
+              <option value="claude-opus-5-6">Opus 5.6 (최종용 · 약 600원)</option>
             </select>
           </div>
           <p id="reportModalSubtitle" class="text-[11px] text-slate-500 mt-0.5 truncate"></p>
@@ -844,12 +875,12 @@
 
       <!-- 2-Stage Progress -->
       <div id="reportProgressWrap" class="hidden mx-5 mt-5 rounded-xl border border-indigo-100 bg-indigo-50/60 px-4 py-3.5 space-y-2 shrink-0">
-        <div class="flex items-center gap-2 text-xs font-semibold text-indigo-800">
-          <i data-lucide="loader-circle" class="w-4 h-4 animate-spin"></i>
+        <div id="reportProgressStep1Row" class="flex items-center gap-2 text-xs font-semibold text-indigo-800">
+          <span id="reportProgressStep1Icon" class="w-4 h-4 inline-flex items-center justify-center shrink-0"><i data-lucide="loader-circle" class="w-4 h-4 animate-spin"></i></span>
           <span id="reportProgressStep1">1단계: 통계·교차분석 계산 중…</span>
         </div>
-        <div id="reportProgressStep2Row" class="flex items-center gap-2 text-xs font-medium text-indigo-500">
-          <span class="w-4 h-4 inline-flex items-center justify-center">2</span>
+        <div id="reportProgressStep2Row" class="flex items-center gap-2 text-xs font-medium text-indigo-500 opacity-40">
+          <span id="reportProgressStep2Icon" class="w-4 h-4 inline-flex items-center justify-center shrink-0">2</span>
           <span id="reportProgressStep2">2단계: AI 분석 보고서 작성 중… 약 20~40초</span>
         </div>
         <div class="w-full h-1.5 bg-indigo-100 rounded-full overflow-hidden">
@@ -868,6 +899,28 @@
 
       <!-- Rendered Markdown Report -->
       <div class="flex-1 overflow-y-auto bg-white px-5 py-5 sm:px-7 min-h-0">
+        <!-- 새 보고서 생성 전 시작 패널: 모델 선택 + 중앙 시작 버튼 (저장본이 없을 때 바로 유료 API를 호출하지 않는다) -->
+        <div id="reportStartPanel" class="hidden min-h-full flex flex-col items-center justify-center text-center gap-4 py-6">
+          <div class="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center shadow-sm">
+            <i data-lucide="sparkles" class="w-6 h-6"></i>
+          </div>
+          <div class="space-y-1.5 max-w-md">
+            <h4 class="text-base font-bold text-slate-900">AI 설문 분석 보고서</h4>
+            <p id="reportStartDesc" class="text-xs sm:text-sm text-slate-500 leading-relaxed">응답자 0명 · 문항 0개 기준으로 1단계 통계·교차분석 후 AI 보고서를 작성합니다.</p>
+          </div>
+          <label class="flex flex-col items-center gap-1.5">
+            <span class="text-[11px] font-semibold text-slate-500">보고서 모델</span>
+            <select id="reportStartModelSelect" onchange="onReportStartModelSelectChange(this.value)" class="px-3 py-2 text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400" title="보고서·후속 질문에 사용할 Claude 모델" aria-label="보고서 모델">
+              <option value="claude-sonnet-5-6">Sonnet 5.6 (기본 · 약 300원)</option>
+              <option value="claude-opus-5-6">Opus 5.6 (최종용 · 약 600원)</option>
+            </select>
+          </label>
+          <button type="button" id="reportStartGenerateBtn" onclick="startReportGenerationFromPanel()" class="inline-flex items-center justify-center gap-1.5 px-6 py-2.5 text-sm font-semibold text-white bg-indigo-600 rounded-xl hover:bg-indigo-700 transition-colors shadow-sm">
+            <i data-lucide="sparkles" class="w-4 h-4"></i>
+            <span>보고서 생성</span>
+          </button>
+          <p class="text-[11px] text-slate-400">버튼을 누르면 1단계 통계·교차분석 후 2단계 AI 보고서 작성을 시작합니다.</p>
+        </div>
         <div id="reportContent" class="report-markdown"></div>
       </div>
 
@@ -925,9 +978,11 @@
     let openDropdownInstance = null;
 
     document.addEventListener('click', (e) => {
-      if (openDropdownInstance && !openDropdownInstance.root.contains(e.target)) {
-        openDropdownInstance.close();
-      }
+      if (!openDropdownInstance) return;
+      const inside = typeof openDropdownInstance.containsTarget === 'function'
+        ? openDropdownInstance.containsTarget(e.target)
+        : openDropdownInstance.root.contains(e.target);
+      if (!inside) openDropdownInstance.close();
     });
 
     document.addEventListener('keydown', (e) => {
@@ -952,6 +1007,9 @@
       dataAttrs = {},
     }) {
       if (!container) return null;
+      if (typeof container.__cdDispose === 'function') {
+        try { container.__cdDispose(); } catch (_) {}
+      }
       container.innerHTML = '';
 
       const root = document.createElement('div');
@@ -979,9 +1037,18 @@
       btn.appendChild(valueWrap);
       btn.appendChild(chevron);
 
+      // 메뉴는 body로 옮겨 fixed로 띄우므로 min-w-full/right-0 같은 부모 기준 클래스는 JS 위치 계산으로 대신한다.
+      const extraMenuWidthClass = String(menuWidthClass || '').split(/\s+/)
+        .filter(c => c && c !== 'min-w-full' && c !== 'right-0' && c !== 'left-0').join(' ');
+      const menuAlignRight = /(^|\s)right-0(\s|$)/.test(String(menuWidthClass || ''));
+      const minWFromClass = (() => {
+        const mm = /min-w-\[(\d+)px\]/.exec(extraMenuWidthClass);
+        return mm ? Number(mm[1]) : 0;
+      })();
       const menu = document.createElement('div');
       menu.setAttribute('role', 'listbox');
-      menu.className = `hidden absolute z-[80] ${menuWidthClass} bg-white/95 border border-slate-200/80 rounded-2xl overflow-hidden cd-menu`;
+      menu.className = `hidden ${extraMenuWidthClass} bg-white/95 border border-slate-200/80 rounded-2xl overflow-hidden cd-menu`;
+      menu.style.zIndex = '200';
 
       const listWrap = document.createElement('div');
       listWrap.className = 'max-h-60 overflow-y-auto p-1.5 space-y-0.5 cd-scroll';
@@ -989,7 +1056,7 @@
       let searchInput = null;
       if (searchable) {
         const searchBox = document.createElement('div');
-        searchBox.className = 'p-2 border-b border-slate-100 bg-slate-50/70';
+        searchBox.className = 'p-2 border-b border-slate-100 bg-slate-50/70 shrink-0';
         searchInput = document.createElement('input');
         searchInput.type = 'text';
         searchInput.placeholder = searchPlaceholder;
@@ -1082,19 +1149,99 @@
         lucide.createIcons({ nodes: [listWrap] });
       }
 
+      function isMobileSheet() {
+        return typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 639px)').matches;
+      }
+
+      // 뷰포트 기준으로 메뉴 위치를 잡는다. body에 붙은 position: fixed 라서
+      // overflow-y: auto 스크롤 영역이나 검수 모달의 사진 영역에 잘리거나 가려지지 않는다.
       function positionMenu() {
-        const rect = btn.getBoundingClientRect();
-        const spaceBelow = window.innerHeight - rect.bottom;
-        const estimatedHeight = searchable ? 290 : 250;
-        const openUp = spaceBelow < estimatedHeight && rect.top > spaceBelow;
-        menu.classList.toggle('cd-up', openUp);
-        if (openUp) {
+        if (!isOpen) return;
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const margin = 8;
+        menu.style.position = 'fixed';
+        menu.style.right = 'auto';
+        menu.style.zIndex = '200';
+
+        if (isMobileSheet()) {
+          // 모바일: 화면 하단에 붙는 스크롤 가능한 시트. 옵션이 항상 화면 안에 완전히 보이고 탭하기 쉽다.
+          menu.classList.remove('cd-fixed', 'cd-up');
+          menu.classList.add('cd-sheet');
+          menu.style.left = '10px';
+          menu.style.right = '10px';
+          menu.style.bottom = 'calc(10px + env(safe-area-inset-bottom, 0px))';
           menu.style.top = 'auto';
-          menu.style.bottom = 'calc(100% + 6px)';
+          menu.style.width = 'auto';
+          menu.style.minWidth = '0';
+          menu.style.maxWidth = 'none';
+          menu.style.maxHeight = Math.round(Math.min(vh * 0.62, 560)) + 'px';
+          return;
+        }
+
+        menu.classList.remove('cd-sheet', 'cd-up');
+        menu.classList.add('cd-fixed');
+        const rect = btn.getBoundingClientRect();
+        // 먼저 0,0 에서 자연 크기를 측정한 뒤 좌우/상하로 배치한다.
+        menu.style.top = '0px';
+        menu.style.left = '0px';
+        menu.style.bottom = 'auto';
+        menu.style.width = 'auto';
+        menu.style.minWidth = Math.max(Math.round(rect.width), minWFromClass) + 'px';
+        menu.style.maxWidth = Math.max(160, Math.round(vw - margin * 2)) + 'px';
+        menu.style.maxHeight = '';
+        const naturalH = menu.offsetHeight;
+        const menuW = Math.min(menu.offsetWidth, vw - margin * 2);
+        let left = menuAlignRight ? rect.right - menuW : rect.left;
+        left = Math.max(margin, Math.min(left, vw - margin - menuW));
+
+        const gap = 6;
+        const spaceBelow = vh - rect.bottom - gap - margin;
+        const spaceAbove = rect.top - gap - margin;
+        let openUp;
+        if (spaceBelow >= naturalH) openUp = false;
+        else if (spaceAbove >= naturalH) openUp = true;
+        else openUp = spaceAbove > spaceBelow;
+        let avail = Math.max(0, openUp ? spaceAbove : spaceBelow);
+        let maxH = Math.min(naturalH, avail);
+        let top;
+        if (maxH < 120) {
+          // 위아래 공간이 모두 좁으면 뷰포트 안에 맞춰 띄우고 목록만 스크롤한다.
+          openUp = false;
+          maxH = Math.min(naturalH, vh - margin * 2);
+          top = Math.max(margin, Math.min(rect.bottom + gap, vh - margin - maxH));
+        } else if (openUp) {
+          top = Math.max(margin, rect.top - gap - maxH);
         } else {
-          menu.style.top = 'calc(100% + 6px)';
+          top = rect.bottom + gap;
+        }
+
+        menu.classList.toggle('cd-up', openUp);
+        menu.style.left = Math.round(left) + 'px';
+        menu.style.maxHeight = Math.round(maxH) + 'px';
+        if (openUp) {
+          // 아래에서 위로 열 때는 트리거 바로 위에 바닥을 고정한다.
+          menu.style.top = 'auto';
+          menu.style.bottom = Math.round(vh - rect.top + gap) + 'px';
+        } else {
+          menu.style.top = Math.round(top) + 'px';
           menu.style.bottom = 'auto';
         }
+      }
+
+      // 스크롤·리사이즈 중 메뉴가 트리거를 따라가게 하고, 트리거가 화면/스크롤 영역 밖으로 사라지면 닫는다.
+      function onViewportChange(e) {
+        if (!isOpen) return;
+        if (e && e.target && menu.contains(e.target)) return;
+        if (isMobileSheet()) return;
+        if (!root.isConnected) { close(); return; }
+        const rect = btn.getBoundingClientRect();
+        if (rect.bottom <= 0 || rect.top >= window.innerHeight) { close(); return; }
+        const probeX = Math.max(0, Math.min(window.innerWidth - 1, rect.left + Math.min(rect.width / 2, 24)));
+        const probeY = Math.max(0, Math.min(window.innerHeight - 1, rect.top + rect.height / 2));
+        const hit = document.elementFromPoint(probeX, probeY);
+        if (hit && !root.contains(hit) && !menu.contains(hit)) { close(); return; }
+        positionMenu();
       }
 
       function open() {
@@ -1108,13 +1255,16 @@
         const filtered = getFilteredOptions();
         highlightedIdx = Math.max(0, filtered.findIndex(o => String(o.value) === String(currentValue)));
         renderList();
-        positionMenu();
+        document.body.appendChild(menu);
         menu.classList.remove('hidden');
+        positionMenu();
         btn.setAttribute('aria-expanded', 'true');
         btn.classList.add('ring-4', 'ring-brand-500/15', 'border-brand-500');
         chevron.classList.add('rotate-180', 'text-brand-600');
-        if (searchInput) {
-          setTimeout(() => searchInput.focus(), 20);
+        window.addEventListener('resize', onViewportChange);
+        window.addEventListener('scroll', onViewportChange, true);
+        if (searchInput && !isMobileSheet()) {
+          setTimeout(() => { if (isOpen) searchInput.focus(); }, 20);
         }
       }
 
@@ -1122,7 +1272,12 @@
         if (!isOpen) return;
         isOpen = false;
         if (openDropdownInstance === api) openDropdownInstance = null;
+        window.removeEventListener('resize', onViewportChange);
+        window.removeEventListener('scroll', onViewportChange, true);
         menu.classList.add('hidden');
+        menu.classList.remove('cd-sheet', 'cd-fixed', 'cd-up');
+        // body로 옮긴 메뉴를 원래 root로 되돌린다(검수 목록 재렌더 시 DOM이 새지 않게).
+        root.appendChild(menu);
         btn.setAttribute('aria-expanded', 'false');
         btn.classList.remove('ring-4', 'ring-brand-500/15', 'border-brand-500');
         chevron.classList.remove('rotate-180', 'text-brand-600');
@@ -1174,11 +1329,22 @@
 
       const api = {
         root,
+        menu,
         open,
         close,
+        containsTarget: (t) => root.contains(t) || menu.contains(t),
         getValue: () => currentValue,
         setValue: (v) => { currentValue = v; renderTrigger(); },
       };
+
+      function dispose() {
+        if (isOpen) close();
+        window.removeEventListener('resize', onViewportChange);
+        window.removeEventListener('scroll', onViewportChange, true);
+        if (menu.parentNode) menu.parentNode.removeChild(menu);
+        if (container.__cdDispose === dispose) container.__cdDispose = null;
+      }
+      container.__cdDispose = dispose;
 
       renderTrigger();
       return api;
@@ -5425,18 +5591,18 @@
     // Claude 단가표(USD / 1M tokens, Anthropic 공식 문서 기준) — worker.js 의 calcClaudeCostUsd 와 동일.
     const CLAUDE_PRICING_USD_PER_M = {
       'claude-sonnet-5-6': { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.1 },
-      'claude-fable-5-2': { input: 8, output: 40, cacheWrite: 10, cacheRead: 0.2 },
+      'claude-opus-5-6': { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 },
       'claude-haiku-5-5': { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.01 },
     };
     const REPORT_DEFAULT_MODEL = 'claude-sonnet-5-6';
     const REPORT_MODEL_LABELS = {
       'claude-sonnet-5-6': 'Sonnet 5.6',
-      'claude-fable-5-2': 'Fable 5.2',
+      'claude-opus-5-6': 'Opus 5.6',
       'claude-haiku-5-5': 'Haiku 5.5',
     };
     const REPORT_MODEL_OPTIONS = [
       { value: 'claude-sonnet-5-6', label: 'Sonnet 5.6 (기본 · 약 300원)' },
-      { value: 'claude-fable-5-2', label: 'Fable 5.2 (최상위 · 약 1,200원)' },
+      { value: 'claude-opus-5-6', label: 'Opus 5.6 (최종용 · 약 600원)' },
     ];
     const REPORT_FOLLOWUP_TIMEOUT_MS = 95000;
     const REPORT_FOLLOWUP_MAX_TURNS = 4;
@@ -6643,15 +6809,71 @@
     }
 
     function syncReportModelSelect() {
-      const sel = document.getElementById('reportModelSelect');
-      if (!sel) return;
       const model = reportState.selectedModel && REPORT_MODEL_LABELS[reportState.selectedModel]
         ? reportState.selectedModel : REPORT_DEFAULT_MODEL;
-      sel.value = model;
+      const sel = document.getElementById('reportModelSelect');
+      if (sel) sel.value = model;
+      const startSel = document.getElementById('reportStartModelSelect');
+      if (startSel) startSel.value = model;
     }
 
     function onReportModelSelectChange(value) {
       if (REPORT_MODEL_LABELS[value]) reportState.selectedModel = value;
+      const startSel = document.getElementById('reportStartModelSelect');
+      if (startSel) startSel.value = reportState.selectedModel;
+    }
+
+    function onReportStartModelSelectChange(value) {
+      if (REPORT_MODEL_LABELS[value]) reportState.selectedModel = value;
+      syncReportModelSelect();
+    }
+
+    // 새 보고서 생성 전 중앙 시작 패널: 모델 선택 + 시작 버튼을 보여주고, 버튼을 누를 때만 유료 API를 호출한다.
+    function syncReportStartPanel() {
+      const desc = document.getElementById('reportStartDesc');
+      if (desc) {
+        const n = Array.isArray(state.results) ? state.results.length : 0;
+        const m = Array.isArray(state.questions) ? state.questions.length : 0;
+        desc.textContent = `응답자 ${n}명 · 문항 ${m}개 기준으로 1단계 통계·교차분석 후 AI 보고서를 작성합니다.`;
+      }
+      const startSel = document.getElementById('reportStartModelSelect');
+      if (startSel) {
+        const model = reportState.selectedModel && REPORT_MODEL_LABELS[reportState.selectedModel]
+          ? reportState.selectedModel : REPORT_DEFAULT_MODEL;
+        startSel.value = model;
+      }
+    }
+
+    function showReportStartPanel() {
+      const panel = document.getElementById('reportStartPanel');
+      const errorBox = document.getElementById('reportErrorBox');
+      const content = document.getElementById('reportContent');
+      const metaEl = document.getElementById('reportFooterMeta');
+      if (errorBox) errorBox.classList.add('hidden');
+      if (content) content.innerHTML = '';
+      if (metaEl) { metaEl.classList.add('hidden'); metaEl.textContent = ''; }
+      setReportModalProgress(0);
+      syncReportModelSelect();
+      syncReportStartPanel();
+      if (panel) panel.classList.remove('hidden');
+      updateReportActionButtons();
+      updateReportFollowupUI();
+      if (window.lucide && typeof lucide.createIcons === 'function') lucide.createIcons();
+    }
+
+    function hideReportStartPanel() {
+      const panel = document.getElementById('reportStartPanel');
+      if (panel) panel.classList.add('hidden');
+    }
+
+    function startReportGenerationFromPanel() {
+      if (reportState.running) return;
+      if (!Array.isArray(state.results) || !state.results.length) {
+        showToast('보고서를 생성할 결과가 없습니다. 먼저 설문을 분류해 주세요.', 'warning');
+        return;
+      }
+      hideReportStartPanel();
+      runReportGeneration();
     }
 
     function resetReportFollowupTurns() {
@@ -7030,6 +7252,16 @@
       loadSavedReportById(ctx, id);
     }
 
+    function setReportProgressIcon(el, kind) {
+      if (!el) return;
+      if (kind === 'spin') el.innerHTML = '<i data-lucide="loader-circle" class="w-4 h-4 animate-spin"></i>';
+      else if (kind === 'done') el.innerHTML = '<i data-lucide="check" class="w-4 h-4"></i>';
+      else el.textContent = String(kind);
+      if (window.lucide && typeof lucide.createIcons === 'function') {
+        try { lucide.createIcons({ nodes: [el] }); } catch (_) { lucide.createIcons(); }
+      }
+    }
+
     function setReportModalProgress(step) {
       const wrap = document.getElementById('reportProgressWrap');
       if (!wrap) return;
@@ -7037,19 +7269,41 @@
       wrap.classList.remove('hidden');
       const s1 = document.getElementById('reportProgressStep1');
       const s2 = document.getElementById('reportProgressStep2');
+      const row1 = document.getElementById('reportProgressStep1Row');
       const row2 = document.getElementById('reportProgressStep2Row');
+      const icon1 = document.getElementById('reportProgressStep1Icon');
+      const icon2 = document.getElementById('reportProgressStep2Icon');
       const bar = document.getElementById('reportProgressBar');
       if (step === 1) {
+        // 1단계 진행 중: 1단계 스피너 활성, 2단계는 대기(비활성)
         if (s1) s1.textContent = '1단계: 통계·교차분석 계산 중…';
         if (s2) s2.textContent = '2단계: AI 분석 보고서 작성 중… 약 20~40초';
-        if (row2) row2.classList.add('opacity-40');
+        if (row1) row1.className = 'flex items-center gap-2 text-xs font-semibold text-indigo-800';
+        if (row2) {
+          row2.classList.add('opacity-40');
+          row2.classList.remove('text-indigo-800', 'font-semibold');
+          row2.classList.add('font-medium', 'text-indigo-500');
+        }
+        setReportProgressIcon(icon1, 'spin');
+        setReportProgressIcon(icon2, '2');
         if (bar) bar.style.width = '35%';
       } else if (step === 2) {
+        // 1단계 완료(✓) 후 2단계 스피너 활성 — API 호출 동안 2단계가 돌아간다.
         if (s1) s1.textContent = '1단계: 통계·교차분석 계산 완료';
-        if (row2) row2.classList.remove('opacity-40');
         if (s2) s2.textContent = '2단계: AI 분석 보고서 작성 중… 약 20~40초';
+        if (row1) row1.className = 'flex items-center gap-2 text-xs font-semibold text-emerald-700';
+        if (row2) {
+          row2.classList.remove('opacity-40', 'text-indigo-500', 'font-medium');
+          row2.classList.add('text-indigo-800', 'font-semibold');
+        }
+        setReportProgressIcon(icon1, 'done');
+        setReportProgressIcon(icon2, 'spin');
         if (bar) bar.style.width = '75%';
       } else if (step === 3) {
+        if (s1) s1.textContent = '1단계: 통계·교차분석 계산 완료';
+        if (s2) s2.textContent = '2단계: AI 분석 보고서 작성 완료';
+        setReportProgressIcon(icon1, 'done');
+        setReportProgressIcon(icon2, 'done');
         if (bar) bar.style.width = '100%';
       }
     }
@@ -7081,6 +7335,8 @@
       }
       const mainBtn = document.getElementById('generateReportBtn');
       if (mainBtn) mainBtn.disabled = reportState.running;
+      const startBtn = document.getElementById('reportStartGenerateBtn');
+      if (startBtn) startBtn.disabled = reportState.running;
     }
 
     function openReportModal() {
@@ -7099,6 +7355,7 @@
     }
 
     function showReportError(message) {
+      hideReportStartPanel();
       setReportModalProgress(0);
       const content = document.getElementById('reportContent');
       const metaEl = document.getElementById('reportFooterMeta');
@@ -7118,6 +7375,7 @@
     }
 
     function renderReportResult() {
+      hideReportStartPanel();
       setReportModalProgress(0);
       const errorBox = document.getElementById('reportErrorBox');
       const content = document.getElementById('reportContent');
@@ -7163,6 +7421,7 @@
       reportState.followupRunning = false;
       const errorBox = document.getElementById('reportErrorBox');
       if (errorBox) errorBox.classList.add('hidden');
+      hideReportStartPanel();
       openReportModal();
       updateReportSavedBadge();
       updateReportSavedSelect();
@@ -7191,7 +7450,8 @@
         }
         updateReportActionButtons();
       }
-      await runReportGeneration();
+      // 저장된 보고서가 없으면 유료 API를 바로 호출하지 않고 모델 선택 + 시작 버튼 패널을 보여준다.
+      showReportStartPanel();
     }
 
     function regenerateReport() {
@@ -7207,14 +7467,24 @@
       reportState.lastReportAnalysis = null;
       reportState.followupTurns = [];
       reportState.followupRunning = false;
+      hideReportStartPanel();
       updateReportSavedBadge();
       renderReportFollowupThread();
       updateReportFollowupUI();
       runReportGeneration();
     }
 
+    // 브라우저가 진행 표시(1단계 스피너 / 2단계 스피너)를 실제로 그릴 수 있게 한 프레임 양보한다.
+    function yieldReportPaint() {
+      return new Promise(resolve => {
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(resolve, 0));
+        else setTimeout(resolve, 0);
+      });
+    }
+
     async function runReportGeneration() {
       if (reportState.running) return;
+      hideReportStartPanel();
       reportState.running = true;
       const errorBox = document.getElementById('reportErrorBox');
       const content = document.getElementById('reportContent');
@@ -7232,7 +7502,7 @@
       updateReportFollowupUI();
       setReportModalProgress(1);
       try {
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await yieldReportPaint();
         const analysis = buildReportAnalysisPayload();
         reportState.analysisPayload = analysis;
         reportState.lastReportAnalysis = analysis;
@@ -7247,6 +7517,8 @@
           throw new Error('분석 데이터가 너무 커서 전송할 수 없습니다. (최대 400KB) 주관식 응답을 줄이거나 문항을 나눠 다시 시도해 주세요.');
         }
         setReportModalProgress(2);
+        // API 호출 전에 한 프레임 양보해 사용자가 2단계 스피너가 도는 것을 실제로 볼 수 있게 한다.
+        await yieldReportPaint();
         const endpoint = (state.settings.apiEndpoint || SC_OFFICIAL_API_ORIGIN).trim().replace(/\/+$/, '');
         const startedAt = Date.now();
         const res = await fetch(endpoint + '/generate-report', {
@@ -7470,6 +7742,8 @@
     function renderReviewPageContent() {
       const r = state.results[state.reviewIndex];
       if (!r) return;
+      // 문항 카드를 다시 그리기 전에 열려 있는 커스텀 드롭다운을 닫는다.
+      if (typeof openDropdownInstance !== 'undefined' && openDropdownInstance) openDropdownInstance.close();
       renderModelSummaryUI();
 
       const tabsEl = document.getElementById('reviewPageTabs');
@@ -7742,7 +8016,7 @@
           value: ans.value,
           options: opts,
           searchable: isSearchable,
-          searchPlaceholder: '나이 숫자 검색 (예: 28)...',
+          searchPlaceholder: q.type === 'age' ? '나이 숫자 검색 (예: 28)...' : (q.type === 'number' ? '숫자 검색 (예: 12)...' : '보기 검색...'),
           onChange: (val) => {
             if (!r.answers[q.id]) r.answers[q.id] = { value: val, confidence: 1 };
             else r.answers[q.id].value = val;
@@ -7816,6 +8090,7 @@
     }
 
     function closeReviewPanel() {
+      if (typeof openDropdownInstance !== 'undefined' && openDropdownInstance) openDropdownInstance.close();
       document.getElementById('reviewOverlay').classList.add('hidden');
       state.reviewIndex = -1;
     }
