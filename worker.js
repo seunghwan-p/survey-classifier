@@ -2494,6 +2494,285 @@ export default {
       }
     }
 
+    // 페이지당 통합 판독 엔드포인트: 한 페이지 이미지 1장으로 서로 다른 유형의 문항(단일 choice, multiSelect, age, number, phone, text)을
+    // Haiku 5.5 1회 호출로 모두 판독하고, 유형별 기준에 걸린 항목만 모아 최대 1회 Sonnet 5.6으로 2차 승격한다.
+    // 기존 개별 엔드포인트(/verify-choices, /read-number, /read-phone, /read-text)는 그대로 유지한다.
+    if (pathname === "/verify-page") {
+      if (!env.ANTHROPIC_API_KEY) {
+        return jsonResponse({ ok: false, error: "Worker에 ANTHROPIC_API_KEY 시크릿이 설정되어 있지 않습니다." }, 503);
+      }
+
+      try {
+        const reqData = await request.json();
+        const resolved = await resolveAiImage(env, reqData, aiUser);
+        if (!resolved.image) {
+          return jsonResponse({ ok: false, error: resolved.error || "이미지 데이터가 필요합니다." }, resolved.status || 400);
+        }
+        const img = resolved.image;
+        const rawQuestions = Array.isArray(reqData && reqData.questions) ? reqData.questions : [];
+        if (rawQuestions.length === 0 || rawQuestions.length > 30) {
+          return jsonResponse({ ok: false, error: "1~30개 범위의 문항을 전달해 주세요." }, 400);
+        }
+
+        const resolveVerifyPageType = (rawType, hasOptions) => {
+          const t = String(rawType == null ? "" : rawType).trim().toLowerCase();
+          if (!t) return hasOptions ? "choice" : "text";
+          if (t === "subjective") return "text";
+          if (t === "choice" || t === "age" || t === "number" || t === "phone" || t === "text") return t;
+          return "";
+        };
+
+        const sanitizedQuestions = [];
+        for (const q of rawQuestions) {
+          const rawOpts = Array.isArray(q && q.options) ? q.options.slice(0, 50).map((o) => String(o).slice(0, 100)) : [];
+          const type = resolveVerifyPageType(q && q.type, rawOpts.length > 0);
+          if (!type) {
+            return jsonResponse({ ok: false, error: "지원하지 않는 문항 유형입니다. (지원: choice, age, number, phone, text)" }, 400);
+          }
+          const item = {
+            id: String(q && q.id != null ? q.id : ""),
+            type,
+            title: q && q.title != null ? String(q.title).slice(0, 300) : "",
+            hint: q && q.hint != null ? String(q.hint).slice(0, 300) : "",
+          };
+          if (!item.id) {
+            return jsonResponse({ ok: false, error: "모든 문항에 id가 필요합니다." }, 400);
+          }
+          if (type === "choice") {
+            if (rawOpts.length === 0) {
+              return jsonResponse({ ok: false, error: `객관식 문항(${item.id})에 options가 필요합니다.` }, 400);
+            }
+            item.options = rawOpts;
+            if (q && q.multiSelect === true) item.multiSelect = true;
+          }
+          sanitizedQuestions.push(item);
+        }
+
+        const buildVerifyPagePrompt = (qs) => {
+          const hasSingleChoice = qs.some((q) => q.type === "choice" && q.multiSelect !== true);
+          const hasMulti = qs.some((q) => q.type === "choice" && q.multiSelect === true);
+          const hasAge = qs.some((q) => q.type === "age");
+          const hasNumber = qs.some((q) => q.type === "age" || q.type === "number");
+          const hasPhone = qs.some((q) => q.type === "phone");
+          const hasText = qs.some((q) => q.type === "text");
+          const lines = [];
+          lines.push("설문지 스캔 페이지 이미지 1장입니다. 아래 문항 목록의 모든 문항을 이 이미지에서 한 번에 판독해 JSON 객체 하나만 출력하세요.");
+          lines.push("");
+          lines.push("문항 목록(JSON):");
+          lines.push(JSON.stringify(qs));
+          lines.push("");
+          lines.push("출력 형식(JSON 외 설명·마크다운 금지):");
+          lines.push('{"answers":{"<id>":{"value":"<값>","confidence":0}}}');
+          lines.push("");
+          lines.push("공통 규칙:");
+          lines.push("- 요청된 모든 문항 id를 빠짐없이 answers에 넣으세요.");
+          lines.push("- confidence는 0~100 정수로, 흐리거나 겹쳐 불분명하면 가장 유력한 값을 고르되 confidence를 낮추세요(예: 55).");
+          lines.push('- 아예 판독할 수 없으면 value는 "판독불가", confidence는 0으로 주세요.');
+          lines.push("- 각 문항의 title·hint와 인쇄된 번호를 참고해 해당 문항 칸만 읽으세요.");
+          if (hasSingleChoice) {
+            lines.push('- type "choice"(단일선택): 응답자가 표시한 체크(✓, V)·동그라미(○)·칠해진 보기 하나를 골라 options에 있는 정확한 보기 문자열 하나를 value로 쓰세요. 표시가 전혀 없으면 "미응답"(confidence 95), 두 개 이상 보기에 표시가 있으면 "복수선택", options에 없는 문자열은 새로 만들지 마세요.');
+          }
+          if (hasMulti) {
+            lines.push('- type "choice" + multiSelect:true(복수선택/모두 선택): 표시가 있는 보기를 전부 찾아 options에 있는 값 그대로 쉼표(, )로 구분해 나열하세요(예: "18, 19, 21"). 각 보기(원/번호) 하나하나를 확인하고, 체크(✓·V)는 긴 획의 꼬리가 아니라 꼭짓점(모서리·꼭지)이 실제로 어느 원/번호 위에 찍혀 있는지로 판단하세요. 긴 획 꼬리가 옆 줄을 스쳐도 선택으로 착각하지 마세요. 표시가 하나도 없으면 "미응답"(confidence 95), options에 없는 값이면 "판독불가".');
+          }
+          if (hasNumber) {
+            lines.push(`- type "age"/"number": 해당 문항 칸의 손글씨 숫자만 읽어 숫자 문자열로 쓰세요(단위·글자·공백·쉼표 제외${hasAge ? ", age는 0~99 정수" : ""}). 두 칸에 나뉘어 있으면 이어 붙이세요(십의 자리 2 + 일의 자리 3 → "23"). 아무것도 적혀 있지 않으면 "미작성"(confidence 98), 알아볼 수 없으면 "판독불가".`);
+          }
+          if (hasPhone) {
+            lines.push('- type "phone": 010 휴대전화 번호 칸의 손글씨 번호를 010-XXXX-YYYY 형식(하이픈 포함)으로 읽으세요(앞자리가 .010 또는 010으로 시작하면 010으로 정규화, 010이 생략된 8자리만 적혀 있으면 010을 붙임). 비어 있으면 "미작성"(confidence 98), 정말 불확실한 자리만 ?로 쓰고 confidence를 낮추세요.');
+          }
+          if (hasText) {
+            lines.push('- type "text": 주관식 서술 칸에 응답자가 직접 적은 손글씨만 인쇄문구·질문 제목 없이 그대로 옮겨 쓰세요(줄바꿈은 공백 한 칸). 손글씨가 없거나 취소선·의미 없는 점만 있으면 "미작성"(confidence 98), 알아보기 어려운 글자는 추정하되 confidence를 낮추세요.');
+          }
+          lines.push("- 순수 JSON 객체만 출력하고 설명이나 코드펜스를 붙이지 마세요.");
+          return lines.join("\n");
+        };
+
+        const clampConfidence = (raw) => {
+          const c = Number(raw);
+          return Number.isFinite(c) ? Math.max(0, Math.min(100, c)) : 0;
+        };
+        const normalizeOptionToken = (s) => String(s == null ? "" : s).replace(/\s+/g, " ").trim();
+        const parseMultiSelectValue = (q, rawValue, confidence) => {
+          const rawStr = Array.isArray(rawValue) ? rawValue.map((v) => String(v)).join(",") : String(rawValue == null ? "" : rawValue);
+          const trimmed = rawStr.trim();
+          if (!trimmed) return { value: "미응답", confidence };
+          if (trimmed === "미응답" || trimmed === "미체크") return { value: "미응답", confidence };
+          if (trimmed === "판독불가" || trimmed === "복수선택") return { value: "판독불가", confidence };
+          const parts = trimmed.split(/[,，、\/\n]+/).map((p) => normalizeOptionToken(p)).filter(Boolean);
+          if (parts.length === 0) return { value: "미응답", confidence };
+          const normOpts = q.options.map((o) => normalizeOptionToken(o));
+          const picked = [];
+          for (const part of parts) {
+            let idx = normOpts.indexOf(part);
+            if (idx < 0) {
+              const stripped = normalizeOptionToken(part.replace(/[.。)\]]+$/, "").replace(/번$/, ""));
+              idx = normOpts.indexOf(stripped);
+            }
+            if (idx < 0) return { value: "판독불가", confidence };
+            const optVal = q.options[idx];
+            if (!picked.includes(optVal)) picked.push(optVal);
+          }
+          if (picked.length === 0) return { value: "미응답", confidence };
+          if (picked.every((v) => /^-?\d+(\.\d+)?$/.test(v))) {
+            picked.sort((a, b) => Number(a) - Number(b));
+          }
+          return { value: picked.join(", "), confidence };
+        };
+        const normalizeNumberValue = (rawValue) => {
+          let raw = String(rawValue == null ? "" : rawValue).trim();
+          raw = raw.replace(/[\s,]/g, "").replace(/(세|명|만원|원|개)$/, "");
+          if (raw === "미작성" || raw === "판독불가") return raw;
+          if (/^\d{1,4}$/.test(raw)) return String(parseInt(raw, 10));
+          return "판독불가";
+        };
+        const normalizePhoneValue = (rawValue) => {
+          let raw = String(rawValue == null ? "" : rawValue).trim();
+          if (!raw) return "판독불가";
+          if (raw === "미작성" || raw === "판독불가") return raw;
+          raw = raw.replace(/[\s.]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+          const digits = raw.replace(/-/g, "");
+          if (/^\d+$/.test(digits)) {
+            if (/^010\d{8}$/.test(digits)) return `010-${digits.slice(3, 7)}-${digits.slice(7, 11)}`;
+            if (/^\d{8}$/.test(digits)) return `010-${digits.slice(0, 4)}-${digits.slice(4, 8)}`;
+          }
+          return raw;
+        };
+        const normalizeTextValue = (rawValue) => {
+          const raw = String(rawValue == null ? "" : rawValue).replace(/\r?\n/g, " ").replace(/\s+/g, " ").trim();
+          if (!raw) return "판독불가";
+          if (raw === "없음" || raw === "미작성") return "미작성";
+          if (raw === "판독불가") return "판독불가";
+          return raw;
+        };
+        const normalizeVerifyPageItem = (q, raw) => {
+          let rawValue = "";
+          let hasRaw = false;
+          let confidence = 0;
+          if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+            hasRaw = true;
+            rawValue = raw.value == null ? "" : raw.value;
+            confidence = clampConfidence(raw.confidence);
+          } else if (raw !== undefined && raw !== null) {
+            hasRaw = true;
+            rawValue = raw;
+          }
+          if (!hasRaw) return { value: "판독불가", confidence: 0 };
+          if (q.type === "choice") {
+            if (q.multiSelect === true) return parseMultiSelectValue(q, rawValue, confidence);
+            const value = (Array.isArray(rawValue) ? rawValue.map((v) => String(v)).join(", ") : String(rawValue == null ? "" : rawValue)).trim() || "판독불가";
+            return { value, confidence };
+          }
+          if (q.type === "age" || q.type === "number") return { value: normalizeNumberValue(rawValue), confidence };
+          if (q.type === "phone") return { value: normalizePhoneValue(rawValue), confidence };
+          return { value: normalizeTextValue(rawValue), confidence };
+        };
+
+        // 유형별 Sonnet 5.6 승격 기준 (기존 개별 엔드포인트와 동일)
+        const needsPageEscalation = (q, ans) => {
+          const val = String(ans.value == null ? "" : ans.value);
+          const conf = Number(ans.confidence) || 0;
+          if (q.type === "choice") {
+            if (q.multiSelect === true) {
+              return val === "판독불가" || conf < MULTISELECT_ESCALATE_CONF_THRESHOLD;
+            }
+            return false; // 단일선택은 승격하지 않는다(/verify-choices와 동일)
+          }
+          if (q.type === "age" || q.type === "number") {
+            return val === "판독불가" || val.includes("?") || conf < 85 || (q.type === "age" && (/^\d$/.test(val) || val === "미작성"));
+          }
+          if (q.type === "phone") {
+            return val === "판독불가" || val.includes("?") || conf < 85;
+          }
+          return val === "판독불가" || conf < 85;
+        };
+
+        const claudeRes = await callClaudeJson({
+          model: "claude-haiku-5-5",
+          maxTokens: 2048,
+          img,
+          prompt: buildVerifyPagePrompt(sanitizedQuestions),
+        });
+
+        const haikuUsage = claudeRes.usage || null;
+        const parsedObj = claudeRes.parsed && typeof claudeRes.parsed === "object" ? claudeRes.parsed : {};
+        const rawAnswers = parsedObj.answers && typeof parsedObj.answers === "object" ? parsedObj.answers : {};
+        const answers = {};
+        for (const q of sanitizedQuestions) {
+          answers[q.id] = normalizeVerifyPageItem(q, rawAnswers[q.id]);
+        }
+
+        const escalationQuestions = sanitizedQuestions.filter((q) => needsPageEscalation(q, answers[q.id]));
+        let escalated = false;
+        let sonnetUsage = null;
+
+        if (escalationQuestions.length > 0) {
+          try {
+            const sonnetRes = await callClaudeJson({
+              model: "claude-sonnet-5-6",
+              maxTokens: 2048,
+              img,
+              prompt: buildVerifyPagePrompt(escalationQuestions),
+            });
+            const sonnetParsed = sonnetRes.parsed && typeof sonnetRes.parsed === "object" ? sonnetRes.parsed : {};
+            const sonnetRaw = sonnetParsed.answers && typeof sonnetParsed.answers === "object" ? sonnetParsed.answers : {};
+            for (const q of escalationQuestions) {
+              const s = normalizeVerifyPageItem(q, sonnetRaw[q.id]);
+              answers[q.id] = {
+                value: s.value,
+                confidence: s.confidence,
+                model: sonnetRes.model || "claude-sonnet-5-6",
+                escalated: true,
+              };
+            }
+            sonnetUsage = sonnetRes.usage || null;
+            escalated = true;
+          } catch (sonnetErr) {
+            // 2차 판독 실패 시에는 Haiku 1차 결과를 그대로 사용한다.
+            sonnetUsage = null;
+            escalated = false;
+          }
+        }
+
+        const sumUsage = (a, b) => {
+          if (!a && !b) return null;
+          if (!a) return b;
+          if (!b) return a;
+          const out = Object.assign({}, a);
+          for (const k of Object.keys(b)) {
+            const bv = b[k];
+            if (typeof bv === "number" && Number.isFinite(bv)) {
+              out[k] = (typeof out[k] === "number" && Number.isFinite(out[k]) ? out[k] : 0) + bv;
+            }
+          }
+          return out;
+        };
+
+        if (haikuUsage) await deductClaudeBalance(env.DB, "claude-haiku-5-5", haikuUsage, aiUser.id);
+        if (sonnetUsage) await deductClaudeBalance(env.DB, "claude-sonnet-5-6", sonnetUsage, aiUser.id);
+
+        const haikuCost = haikuUsage ? calcClaudeCostUsd("claude-haiku-5-5", haikuUsage) : null;
+        const sonnetCost = sonnetUsage ? calcClaudeCostUsd("claude-sonnet-5-6", sonnetUsage) : null;
+        const costUsd = (haikuCost == null && sonnetCost == null)
+          ? null
+          : Math.round(((haikuCost || 0) + (sonnetCost || 0)) * 1e6) / 1e6;
+
+        return jsonResponse({
+          ok: true,
+          answers,
+          model: claudeRes.model || "claude-haiku-5-5",
+          escalated,
+          haikuUsage,
+          sonnetUsage,
+          usage: sumUsage(haikuUsage, sonnetUsage),
+          costUsd,
+        }, 200);
+      } catch (err) {
+        const status = err && err.isTimeout ? 504 : (err && err.status && err.status >= 400 ? 502 : 500);
+        return jsonResponse({ ok: false, ...aiErrorBody(status, "verify-page", err) }, status);
+      }
+    }
+
     // Claude Sonnet 5.6 기반 2단계 AI 설문 분석 보고서 생성 엔드포인트
     // 클라이언트가 1단계(결정론적 통계·교차분석 JSON)를 보내면, 그 수치만 근거로 한국어 마크다운 보고서를 작성한다.
     if (pathname === "/generate-report") {
