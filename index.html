@@ -287,7 +287,7 @@
 
   <!-- Top Header (Single Workspace Bar) -->
   <header class="bg-white/95 backdrop-blur-md border-b border-slate-200/80 sticky top-0 z-30">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 min-h-14 py-2 sm:py-0 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
       <div class="flex items-center gap-2.5 min-w-0">
         <div class="w-8 h-8 rounded-lg bg-brand-600 text-white flex items-center justify-center shrink-0">
           <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
@@ -300,13 +300,16 @@
         </div>
       </div>
 
-      <div class="flex items-center gap-2 shrink-0">
-        <button type="button" id="claudeBalanceChip" onclick="openClaudeBalanceModal()" class="hidden inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors whitespace-nowrap" title="Claude API 예상 잔액 (관리자 전용) · 클릭해 기준 잔액 수정">
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-auto">
+        <button type="button" id="claudeBalanceChip" onclick="openClaudeBalanceModal()" class="hidden inline-flex items-center gap-1 px-2 py-1 text-[10px] sm:px-2.5 sm:text-[11px] font-semibold text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors whitespace-nowrap" title="Claude API 예상 잔액 (관리자 전용) · 클릭해 기준 잔액 수정">
           <span id="claudeBalanceChipText">Claude ~$16.00</span>
+        </button>
+        <button type="button" id="typesafeBalanceChip" onclick="openTypesafeBalanceModal()" class="hidden inline-flex items-center gap-1 px-2 py-1 text-[10px] sm:px-2.5 sm:text-[11px] font-semibold text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors whitespace-nowrap" title="TypeSafe(Jev) 예상 잔액 (관리자 전용) · 클릭해 기준 잔액 수정">
+          <span id="typesafeBalanceChipText">TypeSafe ~$19.20</span>
         </button>
         <button type="button" onclick="openTemplateModal()" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100/80 hover:bg-slate-200/70 border border-slate-200/80 rounded-lg transition-colors">
           <i data-lucide="list-checks" class="w-3.5 h-3.5 text-brand-600"></i>
-          <span id="headerTemplateSummary">양식: 3p · 5문항</span>
+          <span id="headerTemplateSummary" class="hidden sm:inline">양식: 3p · 5문항</span>
         </button>
         <button onclick="openSettingsModal()" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200/90 rounded-lg hover:bg-slate-50 transition-colors" title="고급 설정">
           <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5 text-slate-500"></i>
@@ -815,6 +818,39 @@
     </div>
   </div>
 
+  <!-- Admin TypeSafe Estimated Balance Modal (관리자 전용) -->
+  <div id="typesafeBalanceModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm" onclick="if(event.target === this) closeTypesafeBalanceModal()">
+    <div class="bg-white w-full max-w-sm rounded-2xl shadow-2xl border border-slate-200/80 p-4 space-y-3 fade-in">
+      <div class="flex items-center justify-between gap-2">
+        <h3 class="text-sm font-bold text-slate-900">TypeSafe 예상 잔액</h3>
+        <button type="button" onclick="closeTypesafeBalanceModal()" class="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100" title="닫기">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="text-[11px] text-slate-500 space-y-1">
+        <p id="typesafeBalanceSummary">현재 예상 잔액 —</p>
+        <p class="text-[10px] text-slate-400">실제 TypeSafe 콘솔 잔액에 맞춰 기준 잔액을 수정하면, 이후 Jev 프록시 호출의 사용량만큼 자동 차감됩니다. 응답에 비용 필드가 없으면 실측 비율($0.0195 / 1M tokens) 기반 추정 단가로 계산합니다.</p>
+      </div>
+      <form onsubmit="submitTypesafeBalanceUpdate(event)" class="space-y-2">
+        <label class="block text-[11px] font-semibold text-slate-700" for="typesafeBalanceInput">기준 잔액 (USD)</label>
+        <input type="number" id="typesafeBalanceInput" min="0" max="10000" step="0.01" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600" placeholder="예: 19.20" />
+        <div class="flex items-center justify-end gap-2">
+          <button type="button" onclick="closeTypesafeBalanceModal()" class="px-3 py-1.5 text-xs font-semibold text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50">취소</button>
+          <button type="submit" id="typesafeBalanceSaveBtn" class="px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg">기준 잔액 수정</button>
+        </div>
+      </form>
+      <div class="pt-2 border-t border-slate-200/80 space-y-1.5">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[11px] font-bold text-slate-700">계정별 사용 금액</span>
+          <span id="typesafeBalancePerUserMonth" class="text-[10px] text-slate-400">이번 달(KST) —</span>
+        </div>
+        <div id="typesafeBalancePerUser" class="max-h-44 overflow-y-auto rounded-lg border border-slate-200/80 bg-slate-50/60">
+          <p class="px-2.5 py-2 text-[11px] text-slate-400">아직 기록 없음</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Admin Claude Estimated Balance Modal (관리자 전용) -->
   <div id="claudeBalanceModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm" onclick="if(event.target === this) closeClaudeBalanceModal()">
     <div class="bg-white w-full max-w-sm rounded-2xl shadow-2xl border border-slate-200/80 p-4 space-y-3 fade-in">
@@ -924,16 +960,21 @@
         <div id="reportContent" class="report-markdown"></div>
       </div>
 
-      <!-- 후속 질문(Q&A): /generate-report 와 같은 캐시 접두사로 5분 내 캐시 적중 -->
+      <!-- 후속 질문(Q&A)·보고서 수정: /generate-report 와 같은 캐시 접두사로 5분 내 캐시 적중 -->
       <div id="reportFollowupSection" class="hidden border-t border-slate-200/80 bg-slate-50/70 px-5 py-3 space-y-2 shrink-0">
         <div class="flex items-center justify-between gap-2">
           <span class="text-[11px] font-bold text-slate-700 flex items-center gap-1">
             <i data-lucide="message-circle-question" class="w-3.5 h-3.5 text-indigo-500"></i>
-            후속 질문
+            <span id="reportFollowupTitle">후속 질문</span>
           </span>
-          <span class="text-[10px] text-slate-400 truncate">보고서·1단계 데이터를 근거로 답합니다 · 5분 내 캐시 적중 시 입력 최대 95~97.5% 절감</span>
+          <div id="reportFollowupModeToggle" class="inline-flex items-center rounded-lg bg-slate-200/70 p-0.5 text-[11px] font-semibold shrink-0" role="group" aria-label="보고서 입력 모드">
+            <button type="button" id="reportFollowupModeQaBtn" onclick="setReportFollowupMode('qa')" aria-pressed="true" class="px-2.5 py-1 rounded-md bg-white text-indigo-700 shadow-sm transition-colors whitespace-nowrap">질문</button>
+            <button type="button" id="reportFollowupModeReviseBtn" onclick="setReportFollowupMode('revise')" aria-pressed="false" class="px-2.5 py-1 rounded-md text-slate-500 hover:text-slate-700 transition-colors whitespace-nowrap">보고서 수정</button>
+          </div>
         </div>
+        <p id="reportFollowupHint" class="text-[10px] text-slate-400 truncate">보고서·1단계 데이터를 근거로 답합니다 · 5분 내 캐시 적중 시 입력 최대 95~97.5% 절감</p>
         <div id="reportFollowupThread" class="hidden max-h-48 overflow-y-auto space-y-2 pr-1"></div>
+        <p id="reportFollowupStatus" class="hidden text-[11px] font-medium text-indigo-700" role="status">보고서 수정 중… 약 20~40초</p>
         <form id="reportFollowupForm" onsubmit="submitReportFollowup(event)" class="flex items-center gap-2">
           <input type="text" id="reportFollowupInput" maxlength="1000" autocomplete="off" placeholder="예: 음향제작과만 불만 TOP 3 뽑아 줘 / 5줄 요약으로 줄여 줘" class="flex-1 min-w-0 px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400" />
           <button type="submit" id="reportFollowupAskBtn" class="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap">질문</button>
@@ -3536,6 +3577,7 @@
           }
 
           const data = await res.json();
+          if (typeof scScheduleTypesafeBalanceRefresh === 'function') scScheduleTypesafeBalanceRefresh();
           return data.answers || data.results || data;
         } catch (err) {
           if (!err.noRetry && attempt < maxRetries) {
@@ -5607,6 +5649,8 @@
     const REPORT_FOLLOWUP_TIMEOUT_MS = 95000;
     const REPORT_FOLLOWUP_MAX_TURNS = 4;
     const REPORT_FOLLOWUP_ITEM_MAX_CHARS = 4000;
+    const REPORT_FOLLOWUP_PLACEHOLDER_QA = '예: 음향제작과만 불만 TOP 3 뽑아 줘 / 5줄 요약으로 줄여 줘';
+    const REPORT_FOLLOWUP_PLACEHOLDER_REVISE = '예: 전체 톤을 총장님 보고용으로 다듬어 줘 / 3번에 음향제작과 분석 강조해 줘';
     const REPORT_USD_TO_KRW = 1440;
     const REPORT_MODEL_DISPLAY = 'Sonnet 5.6';
     const REPORT_SKEW_THRESHOLD_PCT = 60; // 응답자 특성 편중(skewed) 기준: 한 범주가 유효 응답의 60% 이상
@@ -5634,6 +5678,7 @@
       lastReportAnalysis: null,
       followupTurns: [],
       followupRunning: false,
+      followupMode: 'qa',
     };
 
     function reportRound(n, digits) {
@@ -6612,6 +6657,24 @@
         });
       });
 
+      // 다중검정 Bonferroni 보정: 실제로 수행된 유의성 검정 수 m을 세어 기준 α=0.05/m을 부여한다.
+      let totalTestsPerformed = 0;
+      crossTabs.forEach(ct => {
+        const st = ct && ct.stats;
+        if (st && typeof st === 'object' && Number.isFinite(st.pValue)) totalTestsPerformed += 1;
+      });
+      const bonferroniAlpha = +(REPORT_SIG_LEVEL / Math.max(1, totalTestsPerformed)).toFixed(6);
+      crossTabs.forEach(ct => {
+        const st = ct && ct.stats;
+        if (!st || typeof st !== 'object') return;
+        st.bonferroniSignificant = Number.isFinite(st.pValue) && st.pValue < bonferroniAlpha;
+      });
+      methodology.multipleTesting = {
+        testsPerformed: totalTestsPerformed,
+        bonferroniAlpha,
+        note: '다중검정 Bonferroni 기준',
+      };
+
       const highlights = reportComputeHighlights(crossTabs);
       return { meta, methodology, demographics, questions: questionSummaries, crossTabs, highlights };
     }
@@ -6785,6 +6848,7 @@
         if (cost.cacheWriteTokens > 0) tokenLine += ` / 캐시 쓰기 ${reportFormatInt(cost.cacheWriteTokens)}`;
         if (cost.cacheReadTokens > 0) tokenLine += ` / 캐시 읽기 ${reportFormatInt(cost.cacheReadTokens)}`;
         parts.push(tokenLine);
+        if (cost.cacheReadTokens > 0) parts.push('캐시 적중');
         parts.push(`예상 비용 ≈ ${reportFormatKrw(cost.costKrw)} ($${cost.costUsd.toFixed(4)})`);
       }
       if (data.generatedAt) {
@@ -6883,18 +6947,60 @@
       updateReportFollowupUI();
     }
 
+    function reportFollowupMode() {
+      return reportState.followupMode === 'revise' ? 'revise' : 'qa';
+    }
+
+    function setReportFollowupMode(mode) {
+      if (reportState.followupRunning) return;
+      reportState.followupMode = mode === 'revise' ? 'revise' : 'qa';
+      updateReportFollowupUI();
+    }
+
     function updateReportFollowupUI() {
       const section = document.getElementById('reportFollowupSection');
       if (section) section.classList.toggle('hidden', !reportState.markdown);
+      const isRevise = reportFollowupMode() === 'revise';
+      const running = Boolean(reportState.followupRunning);
       const thread = document.getElementById('reportFollowupThread');
       const turns = Array.isArray(reportState.followupTurns) ? reportState.followupTurns : [];
       if (thread) thread.classList.toggle('hidden', turns.length === 0);
+      const title = document.getElementById('reportFollowupTitle');
+      if (title) title.textContent = isRevise ? '보고서 수정' : '후속 질문';
+      const hint = document.getElementById('reportFollowupHint');
+      if (hint) {
+        hint.textContent = isRevise
+          ? '보고서 전체를 지시대로 다시 쓴 뒤 새 버전으로 저장합니다 · 5분 내 캐시 적중 시 입력 최대 95~97.5% 절감'
+          : '보고서·1단계 데이터를 근거로 답합니다 · 5분 내 캐시 적중 시 입력 최대 95~97.5% 절감';
+      }
       const input = document.getElementById('reportFollowupInput');
+      if (input) {
+        input.disabled = running;
+        input.placeholder = isRevise ? REPORT_FOLLOWUP_PLACEHOLDER_REVISE : REPORT_FOLLOWUP_PLACEHOLDER_QA;
+      }
       const btn = document.getElementById('reportFollowupAskBtn');
-      if (input) input.disabled = Boolean(reportState.followupRunning);
       if (btn) {
-        btn.disabled = Boolean(reportState.followupRunning);
-        btn.textContent = reportState.followupRunning ? '답변 중…' : '질문';
+        btn.disabled = running;
+        btn.textContent = running ? (isRevise ? '수정 중…' : '답변 중…') : (isRevise ? '수정 적용' : '질문');
+      }
+      const statusEl = document.getElementById('reportFollowupStatus');
+      if (statusEl) {
+        statusEl.classList.toggle('hidden', !(running && isRevise));
+        statusEl.textContent = '보고서 수정 중… 약 20~40초';
+      }
+      const qaBtn = document.getElementById('reportFollowupModeQaBtn');
+      const reviseBtn = document.getElementById('reportFollowupModeReviseBtn');
+      const activeCls = 'px-2.5 py-1 rounded-md bg-white text-indigo-700 shadow-sm transition-colors whitespace-nowrap';
+      const idleCls = 'px-2.5 py-1 rounded-md text-slate-500 hover:text-slate-700 transition-colors whitespace-nowrap';
+      if (qaBtn) {
+        qaBtn.className = isRevise ? idleCls : activeCls;
+        if (qaBtn.setAttribute) qaBtn.setAttribute('aria-pressed', isRevise ? 'false' : 'true');
+        qaBtn.disabled = running;
+      }
+      if (reviseBtn) {
+        reviseBtn.className = isRevise ? activeCls : idleCls;
+        if (reviseBtn.setAttribute) reviseBtn.setAttribute('aria-pressed', isRevise ? 'true' : 'false');
+        reviseBtn.disabled = running;
       }
     }
 
@@ -6960,12 +7066,13 @@
       if (event && typeof event.preventDefault === 'function') event.preventDefault();
       const input = document.getElementById('reportFollowupInput');
       const question = input && typeof input.value === 'string' ? input.value.trim() : '';
+      const isRevise = reportFollowupMode() === 'revise';
       if (!question) {
-        showToast('질문을 입력해 주세요.', 'warning');
+        showToast(isRevise ? '수정 지시를 입력해 주세요.' : '질문을 입력해 주세요.', 'warning');
         return;
       }
       if (question.length > 1000) {
-        showToast('질문은 1000자 이하로 입력해 주세요.', 'warning');
+        showToast(isRevise ? '수정 지시는 1000자 이하로 입력해 주세요.' : '질문은 1000자 이하로 입력해 주세요.', 'warning');
         return;
       }
       if (!reportState.markdown) {
@@ -6975,50 +7082,107 @@
       if (reportState.followupRunning) return;
       const analysis = ensureReportAnalysisForFollowup();
       if (!analysis) {
-        showToast('후속 질문에 필요한 1단계 분석 데이터가 없습니다. 설문 결과를 불러온 뒤 다시 시도해 주세요.', 'warning');
+        showToast(isRevise ? '보고서 수정에 필요한 1단계 분석 데이터가 없습니다. 설문 결과를 불러온 뒤 다시 시도해 주세요.' : '후속 질문에 필요한 1단계 분석 데이터가 없습니다. 설문 결과를 불러온 뒤 다시 시도해 주세요.', 'warning');
         return;
       }
       const endpoint = (state.settings.apiEndpoint || SC_OFFICIAL_API_ORIGIN).trim().replace(/\/+$/, '');
       const model = getReportSelectedModel();
-      const history = [];
-      (reportState.followupTurns || []).slice(-REPORT_FOLLOWUP_MAX_TURNS).forEach(turn => {
-        if (!turn || !turn.answerMarkdown) return;
-        history.push({ role: 'user', content: String(turn.question || '').slice(0, REPORT_FOLLOWUP_ITEM_MAX_CHARS) });
-        history.push({ role: 'assistant', content: String(turn.answerMarkdown || '').slice(0, REPORT_FOLLOWUP_ITEM_MAX_CHARS) });
-      });
+      const startedAt = Date.now();
+      let payload;
+      if (isRevise) {
+        const savedCtx = typeof reportSavedContext === 'function' ? reportSavedContext() : null;
+        payload = { analysis, reportMarkdown: reportState.markdown, question, model, mode: 'revise' };
+        if (savedCtx && savedCtx.projectId) payload.projectId = savedCtx.projectId;
+      } else {
+        const history = [];
+        (reportState.followupTurns || []).slice(-REPORT_FOLLOWUP_MAX_TURNS).forEach(turn => {
+          if (!turn || !turn.answerMarkdown) return;
+          history.push({ role: 'user', content: String(turn.question || '').slice(0, REPORT_FOLLOWUP_ITEM_MAX_CHARS) });
+          history.push({ role: 'assistant', content: String(turn.answerMarkdown || '').slice(0, REPORT_FOLLOWUP_ITEM_MAX_CHARS) });
+        });
+        payload = { analysis, reportMarkdown: reportState.markdown, question, history, model };
+      }
       reportState.followupRunning = true;
       updateReportFollowupUI();
       try {
         const res = await fetch(endpoint + '/report-followup', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...scBuildAuthHeaders(endpoint) },
-          body: JSON.stringify({ analysis, reportMarkdown: reportState.markdown, question, history, model }),
+          body: JSON.stringify(payload),
           signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(REPORT_FOLLOWUP_TIMEOUT_MS) : undefined,
         });
         let data = null;
         try { data = await res.json(); } catch (e) { data = null; }
         if (!res.ok) {
-          const msg = (data && data.error) ? String(data.error) : `후속 질문에 실패했습니다. (HTTP ${res.status})`;
+          const fallback = isRevise ? '보고서 수정에 실패했습니다.' : '후속 질문에 실패했습니다.';
+          const msg = (data && data.error) ? String(data.error) : `${fallback} (HTTP ${res.status})`;
           throw new Error(msg);
         }
-        if (!data || data.ok !== true || typeof data.answerMarkdown !== 'string' || !data.answerMarkdown.trim()) {
-          throw new Error('후속 질문 응답이 비어 있습니다. 다시 시도해 주세요.');
+        if (isRevise) {
+          if (!data || data.ok !== true || typeof data.markdown !== 'string' || !data.markdown.trim()) {
+            throw new Error('보고서 수정 응답이 비어 있습니다. 다시 시도해 주세요.');
+          }
+          const revisedMarkdown = data.markdown;
+          const savedCtx = typeof reportSavedContext === 'function' ? reportSavedContext() : null;
+          const revisedAt = new Date().toISOString();
+          reportState.markdown = revisedMarkdown;
+          reportState.model = data.model || model;
+          reportState.usage = data.usage && typeof data.usage === 'object' ? data.usage : null;
+          reportState.generatedAt = revisedAt;
+          reportState.lastDurationMs = Date.now() - startedAt;
+          reportState.savedFromD1 = Boolean(data.saved === true && data.reportId);
+          reportState.savedReportId = data.saved === true && data.reportId ? String(data.reportId) : '';
+          const metaObj = analysis && analysis.meta && typeof analysis.meta === 'object' ? analysis.meta : {};
+          reportState.savedMeta = {
+            projectName: metaObj.projectName != null ? String(metaObj.projectName) : (reportState.projectName || ''),
+            totalRespondents: Number(metaObj.totalRespondents) || 0,
+            questionCount: Number(metaObj.questionCount) || 0,
+          };
+          if (reportState.savedFromD1 && savedCtx && savedCtx.projectId) {
+            const costInfo = reportState.usage ? computeReportCost(reportState.usage, reportState.model) : null;
+            const metaEntry = {
+              id: reportState.savedReportId,
+              projectId: savedCtx.projectId,
+              model: reportState.model,
+              costUsd: costInfo ? costInfo.costUsd : null,
+              durationMs: reportState.lastDurationMs,
+              meta: reportState.savedMeta,
+              markdownChars: revisedMarkdown.length,
+              createdAt: revisedAt,
+            };
+            reportState.savedReports = [metaEntry]
+              .concat((reportState.savedReports || []).filter(item => item && String(item.id) !== reportState.savedReportId))
+              .slice(0, 20);
+          }
+          if (input) input.value = '';
+          renderReportResult();
+          const content = document.getElementById('reportContent');
+          const scroller = content && content.parentElement;
+          if (scroller && typeof scroller.scrollTop === 'number') scroller.scrollTop = 0;
+          showToast(reportState.savedFromD1 ? '보고서를 수정해 새 버전으로 저장했습니다.' : '보고서를 수정했습니다.', 'success');
+          if (typeof scRefreshClaudeBalanceChip === 'function') scRefreshClaudeBalanceChip();
+        } else {
+          if (!data || data.ok !== true || typeof data.answerMarkdown !== 'string' || !data.answerMarkdown.trim()) {
+            throw new Error('후속 질문 응답이 비어 있습니다. 다시 시도해 주세요.');
+          }
+          reportState.followupTurns.push({
+            question,
+            answerMarkdown: data.answerMarkdown,
+            model: data.model || model,
+            usage: data.usage && typeof data.usage === 'object' ? data.usage : null,
+            costUsd: typeof data.costUsd === 'number' ? data.costUsd : null,
+          });
+          if (input) input.value = '';
+          renderReportFollowupThread();
+          if (typeof scRefreshClaudeBalanceChip === 'function') scRefreshClaudeBalanceChip();
         }
-        reportState.followupTurns.push({
-          question,
-          answerMarkdown: data.answerMarkdown,
-          model: data.model || model,
-          usage: data.usage && typeof data.usage === 'object' ? data.usage : null,
-          costUsd: typeof data.costUsd === 'number' ? data.costUsd : null,
-        });
-        if (input) input.value = '';
-        renderReportFollowupThread();
-        if (typeof scRefreshClaudeBalanceChip === 'function') scRefreshClaudeBalanceChip();
       } catch (err) {
         const name = err && err.name ? String(err.name) : '';
-        let msg = err && err.message ? String(err.message) : '후속 질문에 실패했습니다.';
+        let msg = err && err.message ? String(err.message) : (isRevise ? '보고서 수정에 실패했습니다.' : '후속 질문에 실패했습니다.');
         if (name === 'TimeoutError' || name === 'AbortError') {
-          msg = '후속 질문 응답이 시간 초과(95초)로 중단되었습니다. 잠시 후 다시 시도해 주세요.';
+          msg = isRevise
+            ? '보고서 수정 응답이 시간 초과(95초)로 중단되었습니다. 잠시 후 다시 시도해 주세요.'
+            : '후속 질문 응답이 시간 초과(95초)로 중단되었습니다. 잠시 후 다시 시도해 주세요.';
         } else if (name === 'TypeError') {
           msg = '서버에 연결하지 못했습니다. 네트워크와 로그인 상태를 확인해 주세요.';
         }
@@ -7205,6 +7369,7 @@
       reportState.lastReportAnalysis = null;
       reportState.followupTurns = [];
       reportState.followupRunning = false;
+      reportState.followupMode = 'qa';
       reportState.savedMeta = meta;
       if (meta && meta.projectName) reportState.projectName = String(meta.projectName);
       reportState.savedReportId = r.id || '';
@@ -7419,6 +7584,7 @@
       reportState.lastReportAnalysis = null;
       reportState.followupTurns = [];
       reportState.followupRunning = false;
+      reportState.followupMode = 'qa';
       const errorBox = document.getElementById('reportErrorBox');
       if (errorBox) errorBox.classList.add('hidden');
       hideReportStartPanel();
@@ -7496,6 +7662,7 @@
       reportState.savedReportId = '';
       reportState.followupTurns = [];
       reportState.followupRunning = false;
+      reportState.followupMode = 'qa';
       updateReportSavedBadge();
       updateReportActionButtons();
       renderReportFollowupThread();
@@ -8634,21 +8801,28 @@
       scSetIsAdminFromUser();
       const chip = document.getElementById('claudeBalanceChip');
       if (chip) chip.classList.toggle('hidden', !scIsAdmin);
+      const tsChip = document.getElementById('typesafeBalanceChip');
+      if (tsChip) tsChip.classList.toggle('hidden', !scIsAdmin);
       if (!scIsAdmin) {
         scClaudeBalance = null;
+        if (typeof scTypesafeBalance !== 'undefined') scTypesafeBalance = null;
         const modal = document.getElementById('claudeBalanceModal');
         if (modal) modal.classList.add('hidden');
+        const tsModal = document.getElementById('typesafeBalanceModal');
+        if (tsModal) tsModal.classList.add('hidden');
         return false;
       }
       renderClaudeBalanceChip();
       if (forceRefresh || !scClaudeBalance) scRefreshClaudeBalanceChip();
+      if (typeof renderTypesafeBalanceChip === 'function') renderTypesafeBalanceChip();
+      if (typeof scRefreshTypesafeBalanceChip === 'function') scRefreshTypesafeBalanceChip();
       return true;
     }
 
     function applyClaudeBalanceChipStyle(balanceUsd) {
       const chip = document.getElementById('claudeBalanceChip');
       if (!chip) return;
-      const base = 'inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-lg transition-colors whitespace-nowrap border';
+      const base = 'inline-flex items-center gap-1 px-2 py-1 text-[10px] sm:px-2.5 sm:text-[11px] font-semibold rounded-lg transition-colors whitespace-nowrap border';
       const v = Number(balanceUsd);
       let tone = 'text-slate-700 bg-slate-50 border-slate-200 hover:bg-slate-100';
       if (balanceUsd != null && Number.isFinite(v) && v < SC_CLAUDE_BALANCE_CRITICAL_USD) {
@@ -8791,6 +8965,163 @@
         renderClaudeBalancePerUserTable();
         closeClaudeBalanceModal();
         showToast(`Claude 기준 잔액을 $${Number(data.baselineUsd).toFixed(2)}로 동기화했습니다.`, 'success');
+      } catch (err) {
+        showToast('기준 잔액을 저장하지 못했습니다: ' + ((err && err.message) || '오류'), 'error');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    // ---- 관리자 전용 TypeSafe(Jev) 예상 잔액(추정 단가 $0.0195 / 1M tokens) · 계정별 사용량 ----
+    let scTypesafeBalance = null;
+    let scTypesafeBalanceRefreshTimer = null;
+
+    function applyTypesafeBalanceChipStyle(balanceUsd) {
+      const chip = document.getElementById('typesafeBalanceChip');
+      if (!chip) return;
+      const base = 'inline-flex items-center gap-1 px-2 py-1 text-[10px] sm:px-2.5 sm:text-[11px] font-semibold rounded-lg transition-colors whitespace-nowrap border';
+      const v = Number(balanceUsd);
+      let tone = 'text-slate-700 bg-slate-50 border-slate-200 hover:bg-slate-100';
+      if (balanceUsd != null && Number.isFinite(v) && v < SC_CLAUDE_BALANCE_CRITICAL_USD) {
+        tone = 'text-rose-700 bg-rose-50 border-rose-200 hover:bg-rose-100';
+      } else if (balanceUsd != null && Number.isFinite(v) && v < SC_CLAUDE_BALANCE_LOW_USD) {
+        tone = 'text-amber-800 bg-amber-50 border-amber-200 hover:bg-amber-100';
+      }
+      chip.className = base + ' ' + tone;
+    }
+
+    function renderTypesafeBalanceChip() {
+      if (!scIsAdmin) return;
+      const chip = document.getElementById('typesafeBalanceChip');
+      const text = document.getElementById('typesafeBalanceChipText');
+      if (chip) chip.classList.remove('hidden');
+      const b = scTypesafeBalance && typeof scTypesafeBalance.balanceUsd === 'number' ? scTypesafeBalance.balanceUsd : null;
+      if (text) text.textContent = b == null ? 'TypeSafe ~$—' : `TypeSafe ~$${b.toFixed(2)}`;
+      applyTypesafeBalanceChipStyle(b);
+    }
+
+    async function scRefreshTypesafeBalanceChip() {
+      if (!scIsAdmin) return null;
+      if (typeof scAuthToken === 'undefined' || !scAuthToken) return null;
+      try {
+        const base = scAuthBase();
+        const res = await fetch(`${base}/admin/typesafe-balance`, {
+          method: 'GET',
+          headers: scBuildAuthHeaders(base),
+        });
+        if (!res || !res.ok) return null;
+        const data = await res.json().catch(() => null);
+        if (!data || data.ok !== true || typeof data.balanceUsd !== 'number') return null;
+        scTypesafeBalance = data;
+        renderTypesafeBalanceChip();
+        renderTypesafeBalancePerUserTable();
+        return data;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function scScheduleTypesafeBalanceRefresh(delayMs) {
+      if (!scIsAdmin) return;
+      if (scTypesafeBalanceRefreshTimer) clearTimeout(scTypesafeBalanceRefreshTimer);
+      scTypesafeBalanceRefreshTimer = setTimeout(() => {
+        scTypesafeBalanceRefreshTimer = null;
+        scRefreshTypesafeBalanceChip();
+      }, delayMs == null ? 1200 : delayMs);
+    }
+
+    function renderTypesafeBalancePerUserTable() {
+      const wrap = document.getElementById('typesafeBalancePerUser');
+      const monthEl = document.getElementById('typesafeBalancePerUserMonth');
+      if (!wrap) return;
+      const data = scTypesafeBalance && typeof scTypesafeBalance === 'object' ? scTypesafeBalance : null;
+      const perUser = data && Array.isArray(data.perUser) ? data.perUser : [];
+      if (monthEl) monthEl.textContent = data && data.currentMonth ? `이번 달(KST) ${data.currentMonth}` : '이번 달(KST) —';
+      if (!perUser.length) {
+        wrap.innerHTML = '<p class="px-2.5 py-2 text-[11px] text-slate-400">아직 기록 없음</p>';
+        return;
+      }
+      const rows = perUser.map(item => {
+        const it = item && typeof item === 'object' ? item : {};
+        const name = String(it.email || it.displayName || it.username || it.userId || '—');
+        const monthCost = Number(it.monthCostUsd) || 0;
+        const totalCost = Number(it.totalCostUsd) || 0;
+        const monthCalls = typeof reportFormatInt === 'function' ? reportFormatInt(it.monthCalls) : String(it.monthCalls || 0);
+        const totalCalls = typeof reportFormatInt === 'function' ? reportFormatInt(it.totalCalls) : String(it.totalCalls || 0);
+        const safeName = escapeHtml(name);
+        return `<tr class="border-t border-slate-200/70 first:border-t-0">
+  <td class="px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 truncate max-w-[110px]" title="${safeName}">${safeName}</td>
+  <td class="px-2 py-1.5 text-right text-[11px] text-slate-600 whitespace-nowrap">${monthCalls}<span class="text-slate-400"> / ${totalCalls}</span></td>
+  <td class="px-2 py-1.5 text-right text-[11px] text-slate-600 whitespace-nowrap">$${monthCost.toFixed(4)}</td>
+  <td class="px-2 py-1.5 text-right text-[11px] font-semibold text-slate-800 whitespace-nowrap">$${totalCost.toFixed(4)}</td>
+</tr>`;
+      }).join('');
+      wrap.innerHTML = `<table class="w-full border-collapse text-left">
+  <thead class="bg-white/80 sticky top-0"><tr>
+    <th class="px-2.5 py-1 text-[10px] font-semibold text-slate-500">계정</th>
+    <th class="px-2 py-1 text-[10px] font-semibold text-slate-500 text-right">호출 수<span class="text-slate-300">(월/누적)</span></th>
+    <th class="px-2 py-1 text-[10px] font-semibold text-slate-500 text-right">이번 달</th>
+    <th class="px-2 py-1 text-[10px] font-semibold text-slate-500 text-right">누적</th>
+  </tr></thead>
+  <tbody>${rows}</tbody>
+</table>`;
+    }
+
+    function openTypesafeBalanceModal() {
+      if (!scIsAdmin) return;
+      const modal = document.getElementById('typesafeBalanceModal');
+      if (!modal) return;
+      const summary = document.getElementById('typesafeBalanceSummary');
+      const input = document.getElementById('typesafeBalanceInput');
+      const b = scTypesafeBalance;
+      if (summary) {
+        if (b && typeof b.balanceUsd === 'number') {
+          const base = typeof b.baselineUsd === 'number' ? b.baselineUsd.toFixed(2) : '—';
+          const ded = typeof b.totalDeductedUsd === 'number' ? b.totalDeductedUsd.toFixed(4) : '0';
+          summary.textContent = `현재 예상 잔액 ~$${b.balanceUsd.toFixed(2)} · 기준 잔액 $${base} · 누적 차감 $${ded}`;
+        } else {
+          summary.textContent = '현재 예상 잔액 — · 기준 잔액을 입력해 저장하면 잔액이 동기화됩니다.';
+        }
+      }
+      if (input) input.value = b && typeof b.baselineUsd === 'number' ? String(b.baselineUsd) : '';
+      renderTypesafeBalancePerUserTable();
+      modal.classList.remove('hidden');
+      if (window.lucide && typeof lucide.createIcons === 'function') lucide.createIcons();
+    }
+
+    function closeTypesafeBalanceModal() {
+      const modal = document.getElementById('typesafeBalanceModal');
+      if (modal) modal.classList.add('hidden');
+    }
+
+    async function submitTypesafeBalanceUpdate(event) {
+      if (event && typeof event.preventDefault === 'function') event.preventDefault();
+      if (!scIsAdmin) return;
+      const input = document.getElementById('typesafeBalanceInput');
+      const btn = document.getElementById('typesafeBalanceSaveBtn');
+      const raw = input ? String(input.value || '').trim() : '';
+      const balanceUsd = Number(raw);
+      if (raw === '' || !Number.isFinite(balanceUsd) || balanceUsd < 0 || balanceUsd > 10000) {
+        showToast('기준 잔액은 0 이상 10,000 이하의 숫자로 입력해 주세요.', 'warning');
+        return;
+      }
+      if (btn) btn.disabled = true;
+      try {
+        const base = scAuthBase();
+        const res = await fetch(`${base}/admin/typesafe-balance`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', ...scBuildAuthHeaders(base) },
+          body: JSON.stringify({ balanceUsd }),
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data || data.ok !== true) {
+          throw new Error((data && data.error) ? String(data.error) : `HTTP ${res.status}`);
+        }
+        scTypesafeBalance = data;
+        renderTypesafeBalanceChip();
+        renderTypesafeBalancePerUserTable();
+        closeTypesafeBalanceModal();
+        showToast(`TypeSafe 기준 잔액을 $${Number(data.baselineUsd).toFixed(2)}로 동기화했습니다.`, 'success');
       } catch (err) {
         showToast('기준 잔액을 저장하지 못했습니다: ' + ((err && err.message) || '오류'), 'error');
       } finally {
