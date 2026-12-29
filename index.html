@@ -5268,6 +5268,13 @@
     const REPORT_COST_OUTPUT_USD_PER_M = 15;
     const REPORT_USD_TO_KRW = 1440;
     const REPORT_MODEL_DISPLAY = 'Sonnet 5.6';
+    const REPORT_SKEW_THRESHOLD_PCT = 60; // 응답자 특성 편중(skewed) 기준: 한 범주가 유효 응답의 60% 이상
+    const REPORT_MOE_Z = 1.96; // 95% 신뢰수준
+    const REPORT_MOE_P = 0.5; // 최대 표본오차 가정
+    const REPORT_SMALL_SAMPLE_N = 30; // 소표본 주의 기준
+    const REPORT_SIG_LEVEL = 0.05; // 통계적 유의성 기준
+    const REPORT_STATS_MIN_GROUP_N = 5; // 검정력 주의 기준
+    const REPORT_MARGIN_OF_ERROR_NOTE = '단순임의추출 95% 신뢰수준 기준 참고치 (p=0.5, 전체 비율 추정 시 최대 표본오차)';
 
     const reportState = {
       running: false,
@@ -5441,6 +5448,371 @@
         return n;
       }
       return 0;
+    }
+
+    // ---- 보고서용 통계 검정 헬퍼 (외부 의존성 없는 순수 JS) ----
+    // Lanczos 근사 기반 log Γ(x)
+    function statsLogGamma(x) {
+      const coef = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313,
+        -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+      if (x < 0.5) {
+        return Math.log(Math.PI / Math.sin(Math.PI * x)) - statsLogGamma(1 - x);
+      }
+      const xx = x - 1;
+      let a = coef[0];
+      const t = xx + 7.5;
+      for (let i = 1; i < 9; i++) a += coef[i] / (xx + i);
+      return 0.5 * Math.log(2 * Math.PI) + (xx + 0.5) * Math.log(t) - t + Math.log(a);
+    }
+
+    // 정규화된 상부 불완전 감마 Q(a, x) (Numerical Recipes 급수/연분수)
+    function statsGammaQ(a, x) {
+      if (x <= 0) return 1;
+      if (a <= 0) return NaN;
+      const gln = statsLogGamma(a);
+      if (x < a + 1) {
+        let ap = a;
+        let sum = 1 / a;
+        let del = sum;
+        for (let n = 1; n <= 300; n++) {
+          ap += 1;
+          del *= x / ap;
+          sum += del;
+          if (Math.abs(del) < Math.abs(sum) * 1e-15) break;
+        }
+        return 1 - sum * Math.exp(-x + a * Math.log(x) - gln);
+      }
+      let b = x + 1 - a;
+      let c = 1e300;
+      let d = 1 / b;
+      let h = d;
+      for (let i = 1; i <= 300; i++) {
+        const an = -i * (i - a);
+        b += 2;
+        d = an * d + b;
+        if (Math.abs(d) < 1e-300) d = 1e-300;
+        c = b + an / c;
+        if (Math.abs(c) < 1e-300) c = 1e-300;
+        d = 1 / d;
+        const del = d * c;
+        h *= del;
+        if (Math.abs(del - 1) < 1e-15) break;
+      }
+      return Math.exp(-x + a * Math.log(x) - gln) * h;
+    }
+
+    // 정규화된 불완전 베타 I_x(a, b) (Numerical Recipes 연분수)
+    function statsBetaI(x, a, b) {
+      if (x <= 0) return 0;
+      if (x >= 1) return 1;
+      const bt = Math.exp(statsLogGamma(a + b) - statsLogGamma(a) - statsLogGamma(b) + a * Math.log(x) + b * Math.log(1 - x));
+      const betacf = (aa, bb, xx) => {
+        const MAXIT = 300;
+        const EPS = 3e-15;
+        const FPMIN = 1e-300;
+        const qab = aa + bb;
+        const qap = aa + 1;
+        const qam = aa - 1;
+        let c = 1;
+        let d = 1 - qab * xx / qap;
+        if (Math.abs(d) < FPMIN) d = FPMIN;
+        d = 1 / d;
+        let h = d;
+        for (let m = 1; m <= MAXIT; m++) {
+          const m2 = 2 * m;
+          let aa1 = m * (bb - m) * xx / ((qam + m2) * (aa + m2));
+          d = 1 + aa1 * d;
+          if (Math.abs(d) < FPMIN) d = FPMIN;
+          c = 1 + aa1 / c;
+          if (Math.abs(c) < FPMIN) c = FPMIN;
+          d = 1 / d;
+          h *= d * c;
+          aa1 = -(aa + m) * (qab + m) * xx / ((aa + m2) * (qap + m2));
+          d = 1 + aa1 * d;
+          if (Math.abs(d) < FPMIN) d = FPMIN;
+          c = 1 + aa1 / c;
+          if (Math.abs(c) < FPMIN) c = FPMIN;
+          d = 1 / d;
+          const del = d * c;
+          h *= del;
+          if (Math.abs(del - 1) < EPS) break;
+        }
+        return h;
+      };
+      if (x < (a + 1) / (a + b + 2)) {
+        return bt * betacf(a, b, x) / a;
+      }
+      return 1 - bt * betacf(b, a, 1 - x) / b;
+    }
+
+    function statsChiSquareP(chi2, df) {
+      if (!(chi2 >= 0) || !(df > 0)) return NaN;
+      return statsGammaQ(df / 2, chi2 / 2);
+    }
+
+    // 스튜던트 t 양측 p-value: I_{df/(df+t^2)}(df/2, 1/2)
+    function statsStudentTTwoTailedP(t, df) {
+      if (!(df > 0) || !Number.isFinite(t)) return NaN;
+      const x = df / (df + t * t);
+      return statsBetaI(x, df / 2, 0.5);
+    }
+
+    // F 분포 상부 꼬리 p-value: I_{df2/(df2+df1*F)}(df2/2, df1/2)
+    function statsFUpperP(F, df1, df2) {
+      if (!(F >= 0) || !(df1 > 0) || !(df2 > 0)) return NaN;
+      const x = df2 / (df2 + df1 * F);
+      return statsBetaI(x, df2 / 2, df1 / 2);
+    }
+
+    function reportStatsRoundP(p) {
+      if (!Number.isFinite(p)) return null;
+      if (p < 0.0001) return Number(p.toPrecision(3));
+      return reportRound(p, 4);
+    }
+
+    function reportSampleVariance(nums) {
+      if (!nums || nums.length < 2) return NaN;
+      let sum = 0;
+      nums.forEach(v => { sum += v; });
+      const mean = sum / nums.length;
+      let ss = 0;
+      nums.forEach(v => { ss += (v - mean) * (v - mean); });
+      return ss / (nums.length - 1);
+    }
+
+    // 웰치 t-검정 (부분집단 2개 평균 차이, 양측)
+    function reportWelchTTest(valuesA, valuesB) {
+      const a = valuesA || [];
+      const b = valuesB || [];
+      const out = { test: 'welch_t', statistic: null, pValue: null, significant: false, caveat: null };
+      if (a.length < 2 || b.length < 2) {
+        out.caveat = '부분집단 표본이 2명 미만이어서 웰치 t-검정을 계산할 수 없습니다.';
+        return out;
+      }
+      const nA = a.length;
+      const nB = b.length;
+      let sumA = 0;
+      let sumB = 0;
+      a.forEach(v => { sumA += v; });
+      b.forEach(v => { sumB += v; });
+      const mA = sumA / nA;
+      const mB = sumB / nB;
+      const vA = reportSampleVariance(a);
+      const vB = reportSampleVariance(b);
+      const seSq = vA / nA + vB / nB;
+      if (!(seSq > 0)) {
+        out.caveat = '두 집단의 분산이 0이어서 t-값을 계산할 수 없습니다.';
+        if (mA === mB) { out.statistic = 0; out.pValue = 1; }
+        return out;
+      }
+      const t = (mA - mB) / Math.sqrt(seSq);
+      const df = (seSq * seSq) / (((vA / nA) * (vA / nA)) / (nA - 1) + ((vB / nB) * (vB / nB)) / (nB - 1));
+      const p = statsStudentTTwoTailedP(t, df);
+      out.statistic = reportRound(t, 3);
+      out.df = reportRound(df, 1);
+      out.pValue = reportStatsRoundP(p);
+      out.significant = Number.isFinite(p) && p < REPORT_SIG_LEVEL;
+      if (nA < REPORT_STATS_MIN_GROUP_N || nB < REPORT_STATS_MIN_GROUP_N) {
+        out.caveat = '한 집단 이상이 n<5로 검정력(신뢰도)이 낮습니다 — 결과 해석 주의.';
+      }
+      return out;
+    }
+
+    // 일원배치 분산분석 F-검정 (부분집단 3개 이상 평균 차이)
+    function reportAnovaTest(groupArrays) {
+      const arrays = (groupArrays || []).filter(arr => Array.isArray(arr) && arr.length > 0);
+      const out = { test: 'anova', statistic: null, pValue: null, significant: false, caveat: null };
+      const k = arrays.length;
+      let totalN = 0;
+      arrays.forEach(arr => { totalN += arr.length; });
+      if (k < 2 || totalN <= k) {
+        out.caveat = '비교할 부분집단이 부족해 일원배치 분산분석을 계산할 수 없습니다.';
+        return out;
+      }
+      let grandSum = 0;
+      arrays.forEach(arr => { arr.forEach(v => { grandSum += v; }); });
+      const grandMean = grandSum / totalN;
+      let ssBetween = 0;
+      let ssWithin = 0;
+      arrays.forEach(arr => {
+        let s = 0;
+        arr.forEach(v => { s += v; });
+        const m = s / arr.length;
+        ssBetween += arr.length * (m - grandMean) * (m - grandMean);
+        arr.forEach(v => { ssWithin += (v - m) * (v - m); });
+      });
+      const df1 = k - 1;
+      const df2 = totalN - k;
+      if (!(ssWithin > 0)) {
+        out.caveat = '집단 내 분산이 0이어서 F-값을 계산할 수 없습니다.';
+        if (!(ssBetween > 0)) { out.statistic = 0; out.pValue = 1; }
+        return out;
+      }
+      const F = (ssBetween / df1) / (ssWithin / df2);
+      const p = statsFUpperP(F, df1, df2);
+      out.statistic = reportRound(F, 3);
+      out.df = [df1, df2];
+      out.pValue = reportStatsRoundP(p);
+      out.significant = Number.isFinite(p) && p < REPORT_SIG_LEVEL;
+      if (arrays.some(arr => arr.length < REPORT_STATS_MIN_GROUP_N)) {
+        out.caveat = '일부 집단이 n<5로 검정력(신뢰도)이 낮습니다 — 결과 해석 주의.';
+      }
+      return out;
+    }
+
+    // 카이제곱 독립성 검정: matrix[행=부분집단][열=보기] 관측 빈도
+    function reportChiSquareTest(matrix) {
+      const out = { test: 'chi_square', statistic: null, pValue: null, significant: false, caveat: null };
+      const rows = (matrix || []).filter(r => Array.isArray(r) && r.reduce((s, v) => s + (Number(v) || 0), 0) > 0);
+      const colCount = rows.length ? Math.max.apply(null, rows.map(r => r.length)) : 0;
+      const cols = [];
+      for (let c = 0; c < colCount; c++) {
+        let colTotal = 0;
+        rows.forEach(r => { colTotal += Number(r[c]) || 0; });
+        if (colTotal > 0) cols.push(c);
+      }
+      const table = rows.map(r => cols.map(c => Number(r[c]) || 0));
+      const R = table.length;
+      const C = cols.length;
+      if (R < 2 || C < 2) {
+        out.caveat = '행 또는 열이 2개 미만이어서 카이제곱 독립성 검정을 계산할 수 없습니다.';
+        return out;
+      }
+      const rowTotals = table.map(r => r.reduce((s, v) => s + v, 0));
+      const colTotals = [];
+      for (let c = 0; c < C; c++) {
+        let s = 0;
+        for (let r = 0; r < R; r++) s += table[r][c];
+        colTotals.push(s);
+      }
+      let N = 0;
+      rowTotals.forEach(v => { N += v; });
+      let chi2 = 0;
+      let expectedBelow5 = 0;
+      const cellCount = R * C;
+      for (let r = 0; r < R; r++) {
+        for (let c = 0; c < C; c++) {
+          const expected = rowTotals[r] * colTotals[c] / N;
+          if (expected < 5) expectedBelow5 += 1;
+          if (expected > 0) chi2 += (table[r][c] - expected) * (table[r][c] - expected) / expected;
+        }
+      }
+      const df = (R - 1) * (C - 1);
+      const p = statsChiSquareP(chi2, df);
+      out.statistic = reportRound(chi2, 3);
+      out.df = df;
+      out.pValue = reportStatsRoundP(p);
+      out.significant = Number.isFinite(p) && p < REPORT_SIG_LEVEL;
+      if (expectedBelow5 > 0) {
+        out.caveat = `기대빈도 5 미만 셀 ${expectedBelow5}/${cellCount}개 — 카이제곱 근사 결과 해석 주의.`;
+      }
+      return out;
+    }
+
+    // 숫자 결과(age·number·리커트 1..N)의 유효 숫자 배열
+    function reportNumericValues(q, results) {
+      const kind = reportQuestionKind(q);
+      const likert = kind === 'choice' ? reportLikertMax(q) : 0;
+      const out = [];
+      if (kind !== 'age' && kind !== 'number' && likert <= 0) return out;
+      (results || []).forEach(r => {
+        const raw = reportAnswerRaw(r, q.id);
+        if (getSummaryExcludedLabel(q, raw, reportAnswerObj(r, q.id))) return;
+        const num = reportNum(raw);
+        if (Number.isFinite(num)) out.push(num);
+      });
+      return out;
+    }
+
+    // 전체 비율 추정 시 95% 신뢰수준 표본오차 참고치 (p=0.5, 단순임의추출 가정)
+    function computeReportMarginOfError(n) {
+      const num = Number(n) || 0;
+      if (num <= 0) return null;
+      return '±' + (REPORT_MOE_Z * REPORT_MOE_P / Math.sqrt(num) * 100).toFixed(1) + '%p';
+    }
+
+    // 조사 개요·표본오차·한계 (methodology)
+    function buildReportMethodology(meta, questionSummaries) {
+      const m = meta || {};
+      const n = Number(m.totalRespondents) || 0;
+      const moe = computeReportMarginOfError(n);
+      const questions = Array.isArray(questionSummaries) ? questionSummaries : [];
+      const qCount = questions.length;
+      let answeredCells = 0;
+      let missingCells = 0;
+      let questionsWithMissing = 0;
+      const missingList = [];
+      questions.forEach(s => {
+        const valid = Number(s.n) || 0;
+        const miss = Number(s.missing) || 0;
+        answeredCells += valid;
+        missingCells += miss;
+        if (miss > 0) {
+          questionsWithMissing += 1;
+          if (n > 0) {
+            missingList.push({ id: s.id, title: s.title, missing: miss, missingPct: reportRound((miss / n) * 100, 1) });
+          }
+        }
+      });
+      const totalCells = n * qCount;
+      const averageResponseRatePct = totalCells > 0 ? reportRound((answeredCells / totalCells) * 100, 1) : null;
+      missingList.sort((a, b) => b.missing - a.missing);
+      const topMissingQuestions = missingList.slice(0, 5);
+      const smallSample = n < REPORT_SMALL_SAMPLE_N;
+      const caveats = [];
+      if (smallSample) {
+        caveats.push(`응답자 수 n=${n}명으로 30명 미만 소표본입니다. 표본오차(${moe || '-'})가 크므로 비율·평균 차이를 일반화하거나 인과로 해석하지 말고 경향성 수준으로만 다뤄야 합니다.`);
+      }
+      if (Number(m.reviewCount) > 0) {
+        caveats.push(`검수 필요 ${m.reviewCount}건의 응답은 검수 전 판독값을 포함하므로 확정 수치가 아닐 수 있습니다.`);
+      }
+      if (missingCells > 0) {
+        caveats.push(`일부 문항에 무응답·해당없음·판독불가가 있어(총 ${missingCells}건) 문항별 비율은 유효 응답자 수(n) 기준으로 계산했습니다.`);
+      }
+      return {
+        totalRespondents: n,
+        completedCount: Number(m.completedCount) || 0,
+        reviewCount: Number(m.reviewCount) || 0,
+        questionCount: qCount,
+        marginOfError: moe,
+        marginOfErrorNote: REPORT_MARGIN_OF_ERROR_NOTE,
+        smallSample,
+        smallSampleCaveat: smallSample ? `응답자 수 ${n}명 < 30명 소표본 주의` : null,
+        missingOverview: {
+          questionsWithMissing,
+          totalMissingCells: missingCells,
+          averageResponseRatePct,
+          topMissingQuestions,
+        },
+        caveats,
+      };
+    }
+
+    // 응답자 특성 (자동 감지된 그룹/인구통계 문항 요약 + 편중(skewed) 플래그)
+    function buildReportDemographics(groupQuestions, questionSummaries) {
+      const byId = {};
+      (questionSummaries || []).forEach(s => { byId[String(s.id)] = s; });
+      return (groupQuestions || []).map(g => {
+        const s = byId[String(g.id)] || {};
+        const options = (s.options || []).map(o => ({ option: o.option, count: o.count, pct: o.pct }));
+        let topOption = null;
+        let topCount = -1;
+        options.forEach(o => { if (o.count > topCount) { topCount = o.count; topOption = o.option; } });
+        let topPct = 0;
+        options.forEach(o => { if (o.option === topOption) topPct = o.pct; });
+        const validN = Number(s.n) || 0;
+        const topSharePct = validN > 0 ? (topCount / validN) * 100 : 0;
+        return {
+          id: s.id === undefined ? String(g.id) : s.id,
+          title: s.title === undefined ? String(g.title || '') : s.title,
+          n: validN,
+          missing: Number(s.missing) || 0,
+          options,
+          topOption,
+          topPct,
+          skewed: topSharePct >= REPORT_SKEW_THRESHOLD_PCT,
+        };
+      });
     }
 
     function reportBuildNumericBuckets(kind, nums, lo, hi) {
@@ -5706,14 +6078,49 @@
       });
       if (!groups.length) return null;
 
+      // 통계적 유의성 검정: 숫자·리커트 결과는 웰치 t(2집단)/ANOVA(3집단 이상), 범주형 결과는 카이제곱 독립성 검정
+      let testStats = null;
+      const likertMax = oKind === 'choice' ? reportLikertMax(o) : 0;
+      if (oKind === 'age' || oKind === 'number' || likertMax > 0) {
+        const numericGroups = [];
+        subgroupOrder.forEach(label => {
+          const vals = reportNumericValues(o, buckets[label]);
+          if (vals.length) numericGroups.push(vals);
+        });
+        if (numericGroups.length === 2) testStats = reportWelchTTest(numericGroups[0], numericGroups[1]);
+        else if (numericGroups.length >= 3) testStats = reportAnovaTest(numericGroups);
+        else testStats = { test: 'none', statistic: null, pValue: null, significant: false, caveat: '비교할 부분집단이 2개 미만이어서 유의성 검정을 계산할 수 없습니다.' };
+      } else if (oKind === 'choice' || oKind === 'multiSelect') {
+        const optNames = (overall.options || []).map(r => r.option);
+        const matrix = groups.map(row => {
+          const tally = reportChoiceTally(o, buckets[row.subgroup]);
+          let total = 0;
+          const counts = optNames.map(opt => {
+            const found = tally.rows.find(r => r.option === opt);
+            const c = found ? found.count : 0;
+            total += c;
+            return c;
+          });
+          return total > 0 ? counts : null;
+        }).filter(Boolean);
+        testStats = reportChiSquareTest(matrix);
+        if (oKind === 'multiSelect' && testStats) {
+          const note = '복수선택(1인 다중선택) 응답은 독립성 가정에 주의(참고용).';
+          testStats.caveat = testStats.caveat ? testStats.caveat + ' ' + note : note;
+        }
+      } else {
+        testStats = { test: 'none', statistic: null, pValue: null, significant: false, caveat: '이 결과 유형은 유의성 검정을 지원하지 않습니다.' };
+      }
+
       const pair = {
         groupId: String(g.id === undefined || g.id === null ? '' : g.id),
         groupTitle: String(g.title === undefined || g.title === null ? '' : g.title),
         outcomeId: String(o.id === undefined || o.id === null ? '' : o.id),
         outcomeTitle: String(o.title === undefined || o.title === null ? '' : o.title),
-        outcomeType: oKind === 'choice' && reportLikertMax(o) > 0 ? 'likert' : oKind,
+        outcomeType: oKind === 'choice' && likertMax > 0 ? 'likert' : oKind,
         outcomeOverall: { n: overall.n },
         groups,
+        stats: testStats,
       };
       if (overall.mean !== null && overall.mean !== undefined) pair.outcomeOverall.mean = reportRound(overall.mean, 2);
       if (hasTop) {
@@ -5731,6 +6138,8 @@
         const overall = ct.outcomeOverall || {};
         const overallMean = typeof overall.mean === 'number' ? overall.mean : null;
         const hasTop = overall.topOption !== undefined && overall.topOption !== null && typeof overall.topPct === 'number';
+        const pairStats = ct.stats ? Object.assign({}, ct.stats) : null;
+        const statsCopy = () => (pairStats ? Object.assign({}, pairStats) : null);
         (ct.groups || []).forEach(gr => {
           if (!gr || gr.n < REPORT_SUBGROUP_MIN_N) return;
           if (overallMean !== null && typeof gr.mean === 'number') {
@@ -5743,6 +6152,7 @@
                 subgroupMean: reportRound(gr.mean, 2), overallMean: reportRound(overallMean, 2),
                 gap: reportRound(diff, 2),
                 direction: diff > 0 ? 'high' : 'low',
+                stats: statsCopy(),
                 _mag: Math.abs(diff) / REPORT_MEAN_GAP_THRESHOLD,
               });
             }
@@ -5758,6 +6168,7 @@
                 subgroupPct: reportRound(gr.topOptionPct, 1), overallPct: reportRound(overall.topPct, 1),
                 gapPp: reportRound(gapPp, 1),
                 direction: gapPp > 0 ? 'high' : 'low',
+                stats: statsCopy(),
                 _mag: Math.abs(gapPp) / REPORT_SHARE_GAP_THRESHOLD,
               });
             }
@@ -5812,8 +6223,10 @@
         questionSummaries.push(built.summary);
       });
 
+      const methodology = buildReportMethodology(meta, questionSummaries);
       const groupQuestions = reportPickGroupQuestions(questions, results);
       const groupIds = groupQuestions.map(q => String(q.id));
+      const demographics = buildReportDemographics(groupQuestions, questionSummaries);
       const outcomeQuestions = reportPickOutcomeQuestions(questions, results, groupIds);
 
       const crossTabs = [];
@@ -5825,7 +6238,7 @@
       });
 
       const highlights = reportComputeHighlights(crossTabs);
-      return { meta, questions: questionSummaries, crossTabs, highlights };
+      return { meta, methodology, demographics, questions: questionSummaries, crossTabs, highlights };
     }
 
     // ---- 보고서 마크다운 렌더러 (모든 HTML을 먼저 이스케이프해 XSS 차단) ----
