@@ -3279,6 +3279,7 @@
               title: q.title,
               options: q.options || [],
               hint: q.hint || '',
+              ...(q.multiSelect ? { multiSelect: true } : {}),
             })),
           }),
           signal: AbortSignal.timeout(35000),
@@ -3338,8 +3339,8 @@
       (state.results || []).forEach(r => {
         const byPage = new Map();
         (state.questions || []).forEach(q => {
-          // 복수선택(multiSelect)은 Jev 보기별 noul 판독 전용이라 /verify-choices(단일선택 전용) 교차검증 대상에서 제외한다.
-          if (q.type !== 'choice' || q.multiSelect) return;
+          // 객관식 단일선택과 복수선택(multiSelect) 모두 검수 필요 시 /verify-choices로 교차검증한다.
+          if (q.type !== 'choice') return;
           const ans = r.answers ? r.answers[q.id] : null;
           if (!ans) return;
           if (!(ans.needsReview === true || isQuestionNeedsReview(q, ans))) return;
@@ -3412,7 +3413,7 @@
                 const ans = r.answers[q.id];
                 const h = resp.answers[q.id];
                 if (!ans || !h) return;
-                const haikuVal = String(h.value == null ? '' : h.value).trim();
+                const haikuVal = (Array.isArray(h.value) ? h.value.join(', ') : String(h.value == null ? '' : h.value)).trim();
                 if (!haikuVal) return; // 응답 누락 문항은 기존 답·확률 그대로 유지
                 const rawConf = Number(h.confidence);
                 const hConf = isNaN(rawConf) ? 0 : Math.max(0, Math.min(1, rawConf / 100));
@@ -3420,18 +3421,53 @@
                 if (ans.jevValue === undefined) ans.jevValue = ans.value;
                 if (ans.jevConfidence === undefined) ans.jevConfidence = ans.confidence;
                 const jevVal = String(ans.jevValue == null ? '' : ans.jevValue).trim();
+                const optList = (q.options || []).map(o => String(o == null ? '' : o).trim());
+                let finalVal = haikuVal;
+                let keepReview;
+                if (q.multiSelect) {
+                  // 복수선택: 쉼표로 구분된 보기들(또는 미응답/미체크)을 q.options와 대조해 검증·정규화한다.
+                  const normOpt = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+                  const normOpts = optList.map(normOpt);
+                  const parseMulti = (rawStr) => {
+                    const t = normOpt(rawStr);
+                    if (!t) return { value: '', valid: false };
+                    if (t === '미응답' || t === '미체크') return { value: '미응답', valid: true };
+                    if (t === '판독불가' || t === '복수선택') return { value: t, valid: false };
+                    const parts = t.split(/[,，、\/\n]+/).map(s => normOpt(s)).filter(Boolean);
+                    if (!parts.length) return { value: '미응답', valid: true };
+                    const picked = [];
+                    for (const part of parts) {
+                      let idx = normOpts.indexOf(part);
+                      if (idx < 0) {
+                        const stripped = normOpt(part.replace(/[.。)\]]+$/, '').replace(/번$/, ''));
+                        idx = normOpts.indexOf(stripped);
+                      }
+                      if (idx < 0) return { value: t, valid: false };
+                      const optVal = optList[idx];
+                      if (!picked.includes(optVal)) picked.push(optVal);
+                    }
+                    if (!picked.length) return { value: '미응답', valid: true };
+                    if (picked.every(v => /^-?\d+(\.\d+)?$/.test(v))) picked.sort((a, b) => Number(a) - Number(b));
+                    return { value: picked.join(', '), valid: true };
+                  };
+                  const parsedM = parseMulti(haikuVal);
+                  finalVal = parsedM.value;
+                  keepReview = !parsedM.valid || hConf < choiceThr;
+                  const jevParsed = parseMulti(jevVal);
+                  ans.haikuAgreed = parsedM.valid && jevParsed.valid && parsedM.value === jevParsed.value;
+                } else {
+                  const validHaikuValue = haikuVal === '미응답' || optList.includes(haikuVal);
+                  keepReview = haikuVal === '판독불가' || haikuVal === '복수선택' || !validHaikuValue || hConf < choiceThr;
+                  ans.haikuAgreed = (haikuVal === jevVal);
+                }
                 ans.haikuValue = haikuVal;
                 ans.haikuConfidence = hConf;
-                ans.haikuAgreed = (haikuVal === jevVal);
                 // Haiku 5.5 결과·확률을 기준으로 답과 확률을 덮어쓴다
-                ans.value = haikuVal;
+                ans.value = finalVal;
                 ans.confidence = hConf;
                 ans.model = 'claude-haiku-5-5';
                 ans.escalated = false;
                 // 판독불가·복수선택·보기 외 값·임계값 미만이면 검수 유지, 그 외에는 자동 완료 승격
-                const optList = (q.options || []).map(o => String(o == null ? '' : o).trim());
-                const validHaikuValue = haikuVal === '미응답' || optList.includes(haikuVal);
-                const keepReview = haikuVal === '판독불가' || haikuVal === '복수선택' || !validHaikuValue || hConf < choiceThr;
                 ans.needsReview = keepReview;
                 summary.updated++;
                 if (keepReview) summary.keptReview++; else summary.promoted++;
