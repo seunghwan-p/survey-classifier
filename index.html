@@ -935,7 +935,7 @@
 
       <!-- Output token cap warning (truncated === true 일 때만 노출) -->
       <div id="reportTruncatedBanner" class="hidden mx-5 mt-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 flex items-start gap-2.5 shrink-0" role="status">
-        <p id="reportTruncatedText" class="text-xs font-medium text-amber-800 leading-relaxed break-words">⚠️ 보고서가 출력 길이 상한(16,384 토큰)에 닿아 일부가 잘렸을 수 있어요.</p>
+        <p id="reportTruncatedText" class="text-xs font-medium text-amber-800 leading-relaxed break-words">⚠️ 보고서가 출력 길이 상한(65,536 토큰)에 닿아 일부가 잘렸을 수 있어요.</p>
       </div>
 
       <!-- Rendered Markdown Report -->
@@ -5738,7 +5738,7 @@
     }
 
     // ---- AI 설문 분석 보고서 (1단계 결정론적 통계·교차분석 → 2단계 Sonnet 5.6 보고서) ----
-    const REPORT_GENERATE_TIMEOUT_MS = 125000;
+    const REPORT_GENERATE_TIMEOUT_MS = 305000;
     const REPORT_MAX_PAYLOAD_CHARS = 400 * 1024;
     const REPORT_SUBJECTIVE_MAX_ITEMS = 600;
     const REPORT_SUBJECTIVE_MAX_CHARS = 200;
@@ -5774,7 +5774,7 @@
     const REPORT_STYLE_LABELS = { executive: '경영진용', research: '연구용' };
     const REPORT_STYLE_ACTIVE_CLS = 'px-3 py-1.5 rounded-lg bg-white text-indigo-700 shadow-sm transition-colors whitespace-nowrap';
     const REPORT_STYLE_IDLE_CLS = 'px-3 py-1.5 rounded-lg text-slate-500 hover:text-slate-700 transition-colors whitespace-nowrap';
-    const REPORT_FOLLOWUP_TIMEOUT_MS = 125000;
+    const REPORT_FOLLOWUP_TIMEOUT_MS = 305000;
     const REPORT_FOLLOWUP_MAX_TURNS = 4;
     const REPORT_FOLLOWUP_ITEM_MAX_CHARS = 4000;
     const REPORT_FOLLOWUP_PLACEHOLDER_QA = '예: 음향제작과만 불만 TOP 3 뽑아 줘 / 5줄 요약으로 줄여 줘';
@@ -7342,8 +7342,8 @@
         let msg = err && err.message ? String(err.message) : (isRevise ? '보고서 수정에 실패했습니다.' : '후속 질문에 실패했습니다.');
         if (name === 'TimeoutError' || name === 'AbortError') {
           msg = isRevise
-            ? '보고서 수정 응답이 시간 초과(125초)로 중단되었습니다. 잠시 후 다시 시도해 주세요.'
-            : '후속 질문 응답이 시간 초과(125초)로 중단되었습니다. 잠시 후 다시 시도해 주세요.';
+            ? '보고서 수정 응답이 시간 초과(305초)로 중단되었습니다. 잠시 후 다시 시도해 주세요.'
+            : '후속 질문 응답이 시간 초과(305초)로 중단되었습니다. 잠시 후 다시 시도해 주세요.';
         } else if (name === 'TypeError') {
           msg = '서버에 연결하지 못했습니다. 네트워크와 로그인 상태를 확인해 주세요.';
         }
@@ -7910,7 +7910,7 @@
         const name = err && err.name ? String(err.name) : '';
         let msg = err && err.message ? String(err.message) : '보고서를 생성하지 못했습니다.';
         if (name === 'TimeoutError' || name === 'AbortError') {
-          msg = 'AI 보고서 작성이 시간 초과(125초)로 중단되었습니다. 잠시 후 다시 생성해 주세요.';
+          msg = 'AI 보고서 작성이 시간 초과(305초)로 중단되었습니다. 잠시 후 다시 생성해 주세요.';
         } else if (name === 'TypeError') {
           msg = '서버에 연결하지 못했습니다. 네트워크와 로그인 상태를 확인해 주세요.';
         }

@@ -1,7 +1,7 @@
 const CLAUDE_FETCH_TIMEOUT_MS = 30000; // /read-phone, /read-text, /read-number (Haiku/Sonnet 호출당 30초)
 const TYPESAFE_FETCH_TIMEOUT_MS = 30000; // Jev(TypeSafe) 프록시 호출 타임아웃 30초 (무한 대기 방지)
 const EXTRACT_TEMPLATE_FETCH_TIMEOUT_MS = 45000; // /extract-template (다중 페이지 이미지 분석 45초)
-const GENERATE_REPORT_FETCH_TIMEOUT_MS = 120000; // /generate-report (2단계 AI 분석 보고서 작성 120초 · 출력 상한 16,384 토큰)
+const GENERATE_REPORT_FETCH_TIMEOUT_MS = 300000; // /generate-report (2단계 AI 분석 보고서 작성 300초 · 출력 상한 65,536 토큰)
 const GENERATE_REPORT_MAX_BODY_CHARS = 400 * 1024; // /generate-report 요청 본문 상한 400KB
 const OPTION_LABEL_MAX_CHARS = 60; // 템플릿 내부 보기 라벨(optionLabels) 최대 길이
 
@@ -24,7 +24,7 @@ const CLAUDE_PRICING_USD_PER_M = {
 };
 const REPORT_MODEL_ALLOWLIST = ["claude-sonnet-5-6", "claude-opus-5-6"];
 const DEFAULT_REPORT_MODEL = "claude-sonnet-5-6";
-const REPORT_FOLLOWUP_FETCH_TIMEOUT_MS = 120000; // /report-followup (후속 질문·보고서 수정 120초 · 수정 출력 상한 16,384 토큰)
+const REPORT_FOLLOWUP_FETCH_TIMEOUT_MS = 300000; // /report-followup (후속 질문·보고서 수정 300초 · 수정 출력 상한 65,536 토큰)
 const REPORT_FOLLOWUP_MAX_BODY_CHARS = 450 * 1024; // /report-followup 요청 본문 상한 450KB
 const REPORT_FOLLOWUP_QUESTION_MAX_CHARS = 1000; // 후속 질문 최대 1000자
 const REPORT_FOLLOWUP_HISTORY_MAX_TURNS = 6; // 프롬프트에 넣는 최근 Q&A 메시지 최대 수
@@ -2828,7 +2828,7 @@ export default {
           },
           body: JSON.stringify({
             model: reportChosenModel,
-            max_tokens: 16384,
+            max_tokens: 65536,
             system: reportCachedPrefix.system,
             messages: [{
               role: "user",
@@ -2851,7 +2851,7 @@ export default {
         } catch (e) {
           claudeData = null;
         }
-        // 출력 토큰 상한(16,384)에 닿아 응답이 중간에 잘렸으면 클라이언트에 truncated:true 로 알린다.
+        // 출력 토큰 상한(65,536)에 닿아 응답이 중간에 잘렸으면 클라이언트에 truncated:true 로 알린다.
         const truncated = Boolean(claudeData && claudeData.stop_reason === "max_tokens");
         const reportUsagePre = (claudeData && claudeData.usage) || null;
         await deductClaudeBalance(env.DB, reportChosenModel, reportUsagePre, aiUser.id);
@@ -3045,7 +3045,7 @@ export default {
           },
           body: JSON.stringify({
             model: followupModel,
-            max_tokens: isReviseMode ? 16384 : 4096,
+            max_tokens: isReviseMode ? 65536 : 4096,
             system: cachedPrefix.system,
             messages: [{
               role: "user",
@@ -3067,7 +3067,7 @@ export default {
         } catch (e) {
           claudeData = null;
         }
-        // 출력 토큰 상한(수정 16,384 / Q&A 4,096)에 닿아 잘렸으면 truncated:true 로 알린다.
+        // 출력 토큰 상한(수정 65,536 / Q&A 4,096)에 닿아 잘렸으면 truncated:true 로 알린다.
         const truncated = Boolean(claudeData && claudeData.stop_reason === "max_tokens");
         const rawAnswer = (claudeData && Array.isArray(claudeData.content) ? claudeData.content : [])
           .filter((b) => b && b.type === "text" && typeof b.text === "string")
