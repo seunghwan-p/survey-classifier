@@ -4,6 +4,12 @@ const GENERATE_REPORT_FETCH_TIMEOUT_MS = 90000; // /generate-report (2단계 AI 
 const GENERATE_REPORT_MAX_BODY_CHARS = 400 * 1024; // /generate-report 요청 본문 상한 400KB
 const OPTION_LABEL_MAX_CHARS = 60; // 템플릿 내부 보기 라벨(optionLabels) 최대 길이
 
+// ---- AI 분석 보고서 D1 저장(project_reports) 상수 ----
+const PROJECT_REPORTS_LIST_LIMIT = 20; // 프로젝트별 최신 보고서 목록 최대 20개
+const REPORT_COST_INPUT_USD_PER_M = 3; // Sonnet 5.6 입력 $3 / 1M 토큰
+const REPORT_COST_OUTPUT_USD_PER_M = 15; // Sonnet 5.6 출력 $15 / 1M 토큰
+const MAX_PROJECT_REPORT_MARKDOWN_CHARS = 1024 * 1024; // 보고서 마크다운 1건 상한(1MB, D1 행 한도 2MB 여유)
+
 // ---- 계정·프로젝트·R2 상수 ----
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 세션 30일
 const PBKDF2_ITERATIONS = 100000;
@@ -68,6 +74,16 @@ function logAiError(label, err) {
 function aiErrorBody(status, label, err) {
   logAiError(label, err);
   return { error: `AI 처리 중 오류가 발생했습니다. (HTTP ${status})` };
+}
+
+// 테스트(QuickJS)처럼 console 이 없는 환경에서도 서버 로그가 예외를 일으키지 않도록 보호한다.
+function safeServerLog(level, label, err) {
+  try {
+    if (typeof console !== "undefined" && console && typeof console[level] === "function") {
+      const raw = err && (err.stack || err.message) ? (err.stack || err.message) : err;
+      console[level](label, raw);
+    }
+  } catch (e) {}
 }
 
 // AI가 만든 내부 보기 라벨 매핑(optionLabels)을 정리한다.
@@ -634,6 +650,59 @@ async function syncProjectResultsFull(env, userId, projectId, items) {
   return { upserted: items.length, deleted: drop.length };
 }
 
+// ---- AI 분석 보고서 저장소(project_reports) 헬퍼 ----
+// project_files·project_results 와 같은 user_id 소유 컬럼으로 격리한다.
+// 테이블이 아직 없을 수 있으므로 라우트에서 lazy 하게 IF NOT EXISTS 로 만든다.
+async function ensureProjectReportsTable(db) {
+  if (!db) return false;
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS project_reports (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, user_id TEXT NOT NULL, markdown TEXT NOT NULL, model TEXT, usage_json TEXT, cost_usd REAL, duration_ms INTEGER, meta_json TEXT, created_at TEXT NOT NULL)"
+  ).run();
+  await db.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_project_reports_project ON project_reports(project_id, user_id, created_at)"
+  ).run();
+  return true;
+}
+
+// Sonnet 5.6 단가($3/$15 per 1M tokens)로 usage에서 서버 측 비용(USD)을 계산한다.
+function computeReportCostUsd(usage) {
+  const u = usage && typeof usage === "object" ? usage : {};
+  const inputTokens = Number(u.input_tokens) || 0;
+  const outputTokens = Number(u.output_tokens) || 0;
+  if (!inputTokens && !outputTokens) return null;
+  const usd = (inputTokens / 1000000) * REPORT_COST_INPUT_USD_PER_M
+    + (outputTokens / 1000000) * REPORT_COST_OUTPUT_USD_PER_M;
+  return Math.round(usd * 1e6) / 1e6;
+}
+
+function encodeProjectReportMeta(row) {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    model: row.model || "",
+    costUsd: row.cost_usd == null ? null : Number(row.cost_usd),
+    durationMs: row.duration_ms == null ? null : Number(row.duration_ms),
+    meta: safeJsonParse(row.meta_json, null),
+    markdownChars: row.markdown_chars == null ? null : Number(row.markdown_chars),
+    createdAt: row.created_at,
+  };
+}
+
+function encodeProjectReportFull(row) {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    markdown: row.markdown || "",
+    model: row.model || "",
+    usage: safeJsonParse(row.usage_json, null),
+    costUsd: row.cost_usd == null ? null : Number(row.cost_usd),
+    durationMs: row.duration_ms == null ? null : Number(row.duration_ms),
+    meta: safeJsonParse(row.meta_json, null),
+    createdAt: row.created_at,
+    generatedAt: row.created_at,
+  };
+}
+
 // ---- /projects/* 라우터 (전부 user_id = authUser.id 로 격리) ----
 async function handleProjects(request, env, url) {
   if (!env.DB) return jsonResponse({ error: "D1 바인딩(DB)이 설정되어 있지 않습니다." }, 503);
@@ -771,6 +840,13 @@ async function handleProjects(request, env, url) {
           await env.IMAGES_BUCKET.delete(keys.slice(i, i + 1000));
         }
       }
+      // 저장된 AI 보고서도 함께 정리한다. 테이블이 없거나 DDL이 실패해도 프로젝트 삭제는 계속 진행한다.
+      try {
+        await ensureProjectReportsTable(env.DB);
+        await env.DB.prepare("DELETE FROM project_reports WHERE project_id = ? AND user_id = ?").bind(projectId, user.id).run();
+      } catch (e) {
+        safeServerLog("warn", "[project-reports] cleanup skipped:", e);
+      }
       await env.DB.batch([
         env.DB.prepare("DELETE FROM project_results WHERE project_id = ? AND user_id = ?").bind(projectId, user.id),
         env.DB.prepare("DELETE FROM project_files WHERE project_id = ? AND user_id = ?").bind(projectId, user.id),
@@ -779,6 +855,54 @@ async function handleProjects(request, env, url) {
       return jsonResponse({ ok: true, deletedFiles: keys.length }, 200);
     }
     return jsonResponse({ error: "Method Not Allowed" }, 405);
+  }
+
+  // ---- /projects/:projectId/reports[/:reportId] (AI 분석 보고서 D1 저장·목록·조회·삭제) ----
+  if (sub === "reports") {
+    const reportId = fileId; // parts[2]
+    try {
+      const projRow = await env.DB.prepare("SELECT id FROM projects WHERE id = ? AND user_id = ?").bind(projectId, user.id).first();
+      if (!projRow) return jsonResponse({ error: "프로젝트를 찾을 수 없습니다." }, 404);
+      await ensureProjectReportsTable(env.DB);
+
+      if (!reportId) {
+        if (method === "GET") {
+          const res = await env.DB
+            .prepare("SELECT id, project_id, model, cost_usd, duration_ms, meta_json, created_at, length(markdown) AS markdown_chars FROM project_reports WHERE project_id = ? AND user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?")
+            .bind(projectId, user.id, PROJECT_REPORTS_LIST_LIMIT)
+            .all();
+          const reports = ((res && res.results) || []).map(encodeProjectReportMeta);
+          return jsonResponse({ ok: true, reports }, 200);
+        }
+        return jsonResponse({ error: "Method Not Allowed" }, 405);
+      }
+
+      if (reportId.length > 200) return jsonResponse({ error: "보고서 ID가 너무 깁니다." }, 400);
+
+      if (method === "GET") {
+        const row = await env.DB
+          .prepare("SELECT id, project_id, user_id, markdown, model, usage_json, cost_usd, duration_ms, meta_json, created_at FROM project_reports WHERE id = ? AND project_id = ? AND user_id = ?")
+          .bind(reportId, projectId, user.id)
+          .first();
+        if (!row) return jsonResponse({ error: "보고서를 찾을 수 없습니다." }, 404);
+        return jsonResponse({ ok: true, report: encodeProjectReportFull(row) }, 200);
+      }
+
+      if (method === "DELETE") {
+        const delRes = await env.DB
+          .prepare("DELETE FROM project_reports WHERE id = ? AND project_id = ? AND user_id = ?")
+          .bind(reportId, projectId, user.id)
+          .run();
+        const changes = delRes && delRes.meta ? Number(delRes.meta.changes) || 0 : 0;
+        if (!changes) return jsonResponse({ error: "보고서를 찾을 수 없습니다." }, 404);
+        return jsonResponse({ ok: true, deleted: changes, reportId }, 200);
+      }
+
+      return jsonResponse({ error: "Method Not Allowed" }, 405);
+    } catch (err) {
+      safeServerLog("error", "[project-reports] error:", err);
+      return jsonResponse({ error: "보고서 저장소 처리 중 오류가 발생했습니다." }, 500);
+    }
   }
 
   // ---- /projects/:projectId/results/:respondentId (응답자 1명 = 1행) ----
@@ -1516,7 +1640,7 @@ export default {
 5. 010 휴대전화 번호 손글씨 칸은 type="phone", options=[], hint="휴대전화 번호 칸의 손글씨 번호(010이 생략되고 8자리만 적혀 있어도 010-XXXX-YYYY)를 읽으세요."로 만드세요.
 6. 건의사항·개선사항 등 자유 서술 주관식 칸은 type="noul", prompt="... 칸에 손글씨가 적혀 있습니까?" 포함.
 7. 인원수·지출금액처럼 두 자리 이하 손글씨 숫자를 적는 입력 칸은 "기입함/미기입" choice로 만들지 말고 type="number", options=[]로 만드세요. 금액이 "( )만 ( )천원"처럼 여러 단위 칸으로 나뉘어 있으면 각 단위 칸마다 별도 문항(예: "13. 교통비 (만원)", "13. 교통비 (천원)")으로 생성하고, hint에 읽어야 할 행·칸 위치와 빈칸/0 처리 기준(예: "교통비 행의 ( )만 칸 숫자만 읽고, 0이 적혀 있으면 0, 칸이 비어 있거나 가로선만 있으면 미작성으로 판단하세요.")을 넣어 주세요.
-8. 객관식(type="choice") options 규칙: 각 보기 앞에 번호(1, 2, ①, ②, 1점, 2점 등)가 붙어 있으면 긴 한글 설명을 쓰지 말고 숫자 문자열만(["1", "2", "3", ...]) 출력하세요(예: ①~⑤ 척도 -> ["1", "2", "3", "4", "5"], 1점~10점 -> ["1", "2", ..., "10"], 19개 지역 -> ["1", ..., "19"]). 번호가 아예 없는 체크박스(예: [ ] 남성 [ ] 여성, [ ] 동의함 [ ] 동의하지 않음)만 짧은 한글 보기명을 그대로 출력하고, 보기 안에 쉼표(,)가 있으면 가운뎃점(·)으로 치환하세요. 번호만 출력한 문항은 hint에 "인쇄된 보기 번호·글자 위에 겹쳐 그린 작은 체크(✓·V)·동그라미·빗금 등 모든 표시를 포함해 해당 번호를 선택하세요."를 넣어 주세요. 또한 숫자 코드로 options를 출력할 때는 페이지에 인쇄된 실제 보기 텍스트를 같은 키의 "optionLabels" 객체로 함께 추출하세요(예: "options": ["1", "2"], "optionLabels": {"1": "남성", "2": "여성"}; 5점 척도면 {"1": "매우 불만족", "2": "불만족", "3": "보통", "4": "만족", "5": "매우 만족"}). options가 이미 실제 보기 텍스트인 문항과 type이 choice가 아닌 문항은 optionLabels를 넣지 마세요. 페이지에 보기 텍스트가 보이지 않거나 읽을 수 없으면 추측하지 말고 넣지 마세요. optionLabels의 키는 반드시 options 값과 정확히 일치시켜야 하며, 각 라벨은 인쇄된 보기 텍스트를 60자 이내로 그대로 옮기세요.
+8. 객관식(type="choice") options 규칙: 각 보기 앞에 번호(1, 2, ①, ②, 1점, 2점 등)가 붙어 있으면 긴 한글 설명을 쓰지 말고 숫자 문자열만(["1", "2", "3", ...]) 출력하세요(예: ①~⑤ 척도 -> ["1", "2", "3", "4", "5"], 1점~10점 -> ["1", "2", ..., "10"], 19개 지역 -> ["1", ..., "19"]). 번호가 아예 없는 체크박스(예: [ ] 남성 [ ] 여성, [ ] 동의함 [ ] 동의하지 않음)만 짧은 한글 보기명을 그대로 출력하고, 보기 안에 쉼표(,)가 있으면 가운뎃점(·)으로 치환하세요. 번호만 출력한 문항은 hint에 "인쇄된 보기 번호·글자 위에 겹쳐 그린 작은 체크(✓·V)·동그라미·빗금 등 모든 표시를 포함해 해당 번호를 선택하세요."를 넣어 주세요. 또한 숫자 코드로 options를 출력할 때는 페이지에 인쇄된 실제 보기 텍스트를 같은 키의 "optionLabels" 객체로 함께 추출하세요(예: "options": ["1", "2"], "optionLabels": {"1": "남성", "2": "여성"}; 5점 척도면 {"1": "매우 불만족", "2": "불만족", "3": "보통", "4": "만족", "5": "매우 만족"}). **표·행렬(리커트 척도) 문항**은 보기 텍스트가 각 행의 동그라미 옆이 아니라 표의 맨 위 **헤더 행**에만 인쇄되어 있으므로, 표 헤더 행의 열 라벨을 읽어 그 표 안의 **모든 행 문항**에 같은 optionLabels를 넣으세요(예: {"1": "전혀 그렇지 않다", "2": "그렇지 않다", "3": "보통이다", "4": "그렇다", "5": "매우 그렇다"}). 같은 페이지에 있는 인라인 분기·이진 질문(예: ① 있다 / ② 없다)도 optionLabels를 생략하지 마세요. options는 숫자 등 짧은 코드(["1", "2", ...])로 유지하세요. options가 이미 실제 보기 텍스트인 문항과 type이 choice가 아닌 문항은 optionLabels를 넣지 마세요. 페이지에 보기 텍스트가 보이지 않거나 읽을 수 없으면 추측하지 말고 넣지 마세요. optionLabels의 키는 반드시 options 값과 정확히 일치시켜야 하며, 각 라벨은 인쇄된 보기 텍스트를 60자 이내로 그대로 옮기세요.
 9. 문항 id 네이밍 규칙: id는 반드시 "p{페이지}_{페이지내순번}" 형식으로 만드세요(1부터 시작). 예: 2페이지의 첫 문항은 "p2_1", 두 번째는 "p2_2". 페이지마다 순번은 1부터 다시 시작합니다.
 10. 분기(건너뛰기) 규칙: 이 페이지에 "① 있다 → 3-2로 이동, ② 없다 → 4 학생지도로 이동" 같은 인쇄된 이동 안내가 있으면, **응답하지 않고 건너뛸(해당없음 처리할) 문항들만** skipRules 배열에 추출하세요.
     - 매우 중요: targets는 "이동해서 응답할 목적지 문항"이 아니라, **그 조건일 때 생략되어 빈칸으로 남는 문항들**입니다! 바로 다음 문항으로 이어지는 정상 진행(예: "① 있다 → 3-2로 이동")은 skipRule로 만들지 마세요(단, "① 있다 → 3-2, ② 없다 → 3-4"처럼 ① 응답자도 건너뛰는 문항이 있으면 그 생략 문항만 targets=["p10_4"]로 넣으세요).
@@ -1772,6 +1896,7 @@ export default {
       if (!env.ANTHROPIC_API_KEY) {
         return jsonResponse({ error: "Worker에 ANTHROPIC_API_KEY 시크릿이 설정되어 있지 않습니다." }, 503);
       }
+      const reportStartedAt = Date.now();
 
       try {
         const rawBody = await request.text();
@@ -1788,6 +1913,8 @@ export default {
         if (!analysis || typeof analysis !== "object" || Array.isArray(analysis)) {
           return jsonResponse({ error: "1단계 분석 데이터(analysis 객체)가 필요합니다." }, 400);
         }
+        const rawProjectId = reqData && reqData.projectId != null ? String(reqData.projectId).trim() : "";
+        const reportProjectId = rawProjectId && rawProjectId.length <= 200 ? rawProjectId : "";
         const analysisJson = JSON.stringify(analysis);
         if (!analysisJson || analysisJson.length > GENERATE_REPORT_MAX_BODY_CHARS) {
           return jsonResponse({ error: "분석 데이터가 너무 큽니다. (최대 400KB)" }, 400);
@@ -1876,14 +2003,73 @@ ${analysisJson}
           .replace(/^```(?:markdown|md)?\s*/i, "")
           .replace(/\s*```$/, "")
           .trim();
+        const finalMarkdown = cleanedMarkdown || rawMarkdown;
+        const reportModel = (claudeData && claudeData.model) || "claude-sonnet-5-6";
+        const reportUsage = (claudeData && claudeData.usage) || null;
+        const reportGeneratedAt = new Date().toISOString();
 
-        return jsonResponse({
+        const responseBody = {
           ok: true,
-          markdown: cleanedMarkdown || rawMarkdown,
-          model: (claudeData && claudeData.model) || "claude-sonnet-5-6",
-          usage: (claudeData && claudeData.usage) || null,
-          generatedAt: new Date().toISOString(),
-        }, 200);
+          markdown: finalMarkdown,
+          model: reportModel,
+          usage: reportUsage,
+          generatedAt: reportGeneratedAt,
+        };
+
+        // projectId가 있으면 인증된 사용자 본인 소유 프로젝트인지 엄격히 확인한 뒤 D1에 자동 저장한다.
+        // 저장 실패(테이블 DDL·INSERT·소유 아님)는 보고서 응답을 절대 실패시키지 않고 saved:false로만 알린다.
+        if (reportProjectId) {
+          try {
+            const ownerRow = await env.DB
+              .prepare("SELECT id FROM projects WHERE id = ? AND user_id = ?")
+              .bind(reportProjectId, aiUser.id)
+              .first();
+            if (!ownerRow) {
+              responseBody.saved = false;
+            } else {
+              if (finalMarkdown.length > MAX_PROJECT_REPORT_MARKDOWN_CHARS) {
+                throw new Error("report markdown too large to store");
+              }
+              await ensureProjectReportsTable(env.DB);
+              const reportId = "r_" + randomHex(12);
+              const usageObj = reportUsage && typeof reportUsage === "object" ? reportUsage : null;
+              const clientDuration = Number(reqData && reqData.durationMs);
+              const durationMs = Number.isFinite(clientDuration) && clientDuration >= 0
+                ? Math.round(clientDuration)
+                : Math.max(0, Date.now() - reportStartedAt);
+              const analysisMeta = analysis && analysis.meta && typeof analysis.meta === "object" && !Array.isArray(analysis.meta)
+                ? analysis.meta
+                : {};
+              const reportMeta = {
+                projectName: analysisMeta.projectName != null ? String(analysisMeta.projectName).slice(0, 200) : "",
+                totalRespondents: Number(analysisMeta.totalRespondents) || 0,
+                questionCount: Number(analysisMeta.questionCount) || 0,
+              };
+              await env.DB
+                .prepare("INSERT INTO project_reports (id, project_id, user_id, markdown, model, usage_json, cost_usd, duration_ms, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                .bind(
+                  reportId,
+                  reportProjectId,
+                  aiUser.id,
+                  finalMarkdown,
+                  reportModel,
+                  usageObj ? JSON.stringify(usageObj) : null,
+                  computeReportCostUsd(usageObj),
+                  durationMs,
+                  JSON.stringify(reportMeta),
+                  reportGeneratedAt
+                )
+                .run();
+              responseBody.saved = true;
+              responseBody.reportId = reportId;
+            }
+          } catch (saveErr) {
+            safeServerLog("error", "[generate-report] report save failed:", saveErr);
+            responseBody.saved = false;
+          }
+        }
+
+        return jsonResponse(responseBody, 200);
       } catch (err) {
         const status = err && err.isTimeout ? 504 : 500;
         return jsonResponse(aiErrorBody(status, "generate-report", err), status);

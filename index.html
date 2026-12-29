@@ -786,11 +786,15 @@
     <div class="bg-white w-full max-w-4xl h-[92vh] rounded-2xl shadow-2xl border border-slate-200/80 flex flex-col overflow-hidden fade-in">
       <!-- Header -->
       <div class="px-5 py-3.5 border-b border-slate-200/80 flex items-center justify-between gap-3 bg-white shrink-0">
-        <div class="min-w-0">
-          <h3 class="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
-            <i data-lucide="sparkles" class="w-4 h-4 text-indigo-600"></i>
-            AI 설문 분석 보고서
-          </h3>
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-2 min-w-0">
+            <h3 class="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-1.5 shrink-0">
+              <i data-lucide="sparkles" class="w-4 h-4 text-indigo-600"></i>
+              AI 설문 분석 보고서
+            </h3>
+            <span id="reportSavedBadge" class="hidden items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">D1 저장됨</span>
+            <select id="reportSavedSelect" onchange="onSavedReportSelectChange(this.value)" class="hidden max-w-[170px] px-2 py-1 text-[11px] font-medium text-slate-600 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400" title="저장된 보고서 선택"></select>
+          </div>
           <p id="reportModalSubtitle" class="text-[11px] text-slate-500 mt-0.5 truncate"></p>
         </div>
         <button type="button" onclick="closeReportModal()" class="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors" title="닫기">
@@ -5369,7 +5373,11 @@
       generatedAt: '',
       projectName: '',
       analysisPayload: null,
+      savedMeta: null,
       lastDurationMs: 0,
+      savedReportId: '',
+      savedFromD1: false,
+      savedReports: [],
     };
 
     function reportRound(n, digits) {
@@ -6597,6 +6605,142 @@
       }
     }
 
+    // ---- D1 저장 보고서 연동 헬퍼 ----
+    // 로그인 + 저장된 공식 Worker 프로젝트일 때만 D1 보고서 API를 쓴다. 아니면 null(기존 메모리 생성 폴백).
+    function reportSavedContext() {
+      try {
+        if (typeof scAuthToken === 'undefined' || !scAuthToken) return null;
+        if (typeof scActiveProjectId === 'undefined' || !scActiveProjectId) return null;
+        const endpoint = (state.settings.apiEndpoint || SC_OFFICIAL_API_ORIGIN).trim().replace(/\/+$/, '');
+        if (scOriginOf(endpoint) !== SC_OFFICIAL_API_ORIGIN) return null;
+        return { projectId: String(scActiveProjectId), endpoint };
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function reportAuthHeaders(base) {
+      try {
+        if (typeof scBuildAuthHeaders === 'function') return scBuildAuthHeaders(base);
+      } catch (e) {}
+      return {};
+    }
+
+    function updateReportSavedBadge() {
+      const badge = document.getElementById('reportSavedBadge');
+      if (!badge) return;
+      if (reportState.savedFromD1) {
+        badge.textContent = 'D1 저장됨';
+        badge.classList.remove('hidden');
+      } else {
+        badge.classList.add('hidden');
+      }
+    }
+
+    function reportSavedOptionLabel(meta, index) {
+      const m = meta && typeof meta === 'object' ? meta : {};
+      const d = new Date(m.createdAt || '');
+      let when = '';
+      if (!isNaN(d.getTime())) {
+        const pad2 = (x) => String(x).padStart(2, '0');
+        when = `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+      }
+      const parts = [];
+      if (when) parts.push(when);
+      if (!m.model || m.model === 'claude-sonnet-5-6') parts.push(REPORT_MODEL_DISPLAY);
+      if (index === 0) parts.push('최신');
+      return parts.join(' · ') || '저장된 보고서';
+    }
+
+    function updateReportSavedSelect() {
+      const sel = document.getElementById('reportSavedSelect');
+      if (!sel) return;
+      const list = Array.isArray(reportState.savedReports) ? reportState.savedReports : [];
+      if (list.length < 2) {
+        sel.innerHTML = '';
+        sel.classList.add('hidden');
+        return;
+      }
+      sel.innerHTML = list.map((item, idx) => {
+        const id = String(item && item.id ? item.id : '');
+        const label = escapeHtml(reportSavedOptionLabel(item, idx));
+        return `<option value="${escapeHtml(id)}">${label}</option>`;
+      }).join('');
+      sel.value = reportState.savedReportId || String((list[0] && list[0].id) || '');
+      sel.classList.remove('hidden');
+    }
+
+    async function reportFetchJson(url, opts) {
+      const res = await fetch(url, opts || {});
+      let data = null;
+      try { data = await res.json(); } catch (e) { data = null; }
+      return { ok: Boolean(res && res.ok), status: res ? res.status : 0, data };
+    }
+
+    async function fetchSavedReportsList(ctx) {
+      const base = ctx.endpoint;
+      const url = `${base}/projects/${encodeURIComponent(ctx.projectId)}/reports`;
+      const r = await reportFetchJson(url, { method: 'GET', headers: reportAuthHeaders(base) });
+      if (!r.ok || !r.data || r.data.ok !== true || !Array.isArray(r.data.reports)) return null;
+      return r.data.reports.filter(item => item && typeof item === 'object' && item.id);
+    }
+
+    function applySavedReportData(report) {
+      const r = report && typeof report === 'object' ? report : {};
+      const meta = r.meta && typeof r.meta === 'object' ? r.meta : null;
+      reportState.markdown = String(r.markdown || '');
+      reportState.model = r.model || 'claude-sonnet-5-6';
+      reportState.usage = r.usage && typeof r.usage === 'object' ? r.usage : null;
+      reportState.generatedAt = r.generatedAt || r.createdAt || '';
+      reportState.lastDurationMs = Number(r.durationMs) || 0;
+      reportState.analysisPayload = null;
+      reportState.savedMeta = meta;
+      if (meta && meta.projectName) reportState.projectName = String(meta.projectName);
+      reportState.savedReportId = r.id || '';
+      reportState.savedFromD1 = true;
+    }
+
+    async function loadSavedReportById(ctx, reportId) {
+      if (reportState.running) return false;
+      reportState.running = true;
+      updateReportActionButtons();
+      const errorBox = document.getElementById('reportErrorBox');
+      const content = document.getElementById('reportContent');
+      const metaEl = document.getElementById('reportFooterMeta');
+      if (errorBox) errorBox.classList.add('hidden');
+      if (metaEl) { metaEl.classList.add('hidden'); metaEl.textContent = ''; }
+      if (content) content.innerHTML = '<p class="report-p">저장된 보고서를 불러오는 중…</p>';
+      setReportModalProgress(0);
+      try {
+        const base = ctx.endpoint;
+        const url = `${base}/projects/${encodeURIComponent(ctx.projectId)}/reports/${encodeURIComponent(reportId)}`;
+        const r = await reportFetchJson(url, { method: 'GET', headers: reportAuthHeaders(base) });
+        if (!r.ok || !r.data || r.data.ok !== true || !r.data.report || typeof r.data.report.markdown !== 'string' || !r.data.report.markdown.trim()) {
+          throw new Error('저장된 보고서를 불러오지 못했습니다. 다시 생성을 눌러 새로 만들 수 있습니다.');
+        }
+        applySavedReportData(r.data.report);
+        reportState.running = false;
+        renderReportResult();
+        return true;
+      } catch (err) {
+        reportState.running = false;
+        showReportError((err && err.message) ? String(err.message) : '저장된 보고서를 불러오지 못했습니다.');
+        return false;
+      } finally {
+        reportState.running = false;
+        updateReportActionButtons();
+      }
+    }
+
+    function onSavedReportSelectChange(reportId) {
+      if (reportState.running) return;
+      const ctx = reportSavedContext();
+      if (!ctx) return;
+      const id = String(reportId || '');
+      if (!id || id === reportState.savedReportId) return;
+      loadSavedReportById(ctx, id);
+    }
+
     function setReportModalProgress(step) {
       const wrap = document.getElementById('reportProgressWrap');
       if (!wrap) return;
@@ -6625,9 +6769,11 @@
       const el = document.getElementById('reportModalSubtitle');
       if (!el) return;
       const meta = reportState.analysisPayload && reportState.analysisPayload.meta ? reportState.analysisPayload.meta : null;
+      const sm = reportState.savedMeta && typeof reportState.savedMeta === 'object' ? reportState.savedMeta : null;
       const parts = [];
-      if (reportState.projectName || (meta && meta.projectName)) parts.push(reportState.projectName || meta.projectName);
-      const n = meta ? meta.totalRespondents : (Array.isArray(state.results) ? state.results.length : 0);
+      const projectName = reportState.projectName || (meta && meta.projectName) || (sm && sm.projectName);
+      if (projectName) parts.push(projectName);
+      const n = meta ? meta.totalRespondents : (sm && sm.totalRespondents != null ? sm.totalRespondents : (Array.isArray(state.results) ? state.results.length : 0));
       parts.push(`응답자 ${n}명`);
       parts.push('1단계 통계·교차분석 + 2단계 AI 해석');
       el.textContent = parts.join(' · ');
@@ -6671,6 +6817,10 @@
       if (metaEl) { metaEl.classList.add('hidden'); metaEl.textContent = ''; }
       if (errorText) errorText.textContent = message;
       if (errorBox) errorBox.classList.remove('hidden');
+      reportState.savedFromD1 = false;
+      reportState.savedReportId = '';
+      updateReportSavedBadge();
+      updateReportSavedSelect();
       updateReportActionButtons();
       if (window.lucide && typeof lucide.createIcons === 'function') lucide.createIcons();
     }
@@ -6692,11 +6842,13 @@
         metaEl.classList.remove('hidden');
       }
       updateReportModalSubtitle();
+      updateReportSavedBadge();
+      updateReportSavedSelect();
       updateReportActionButtons();
       if (window.lucide && typeof lucide.createIcons === 'function') lucide.createIcons();
     }
 
-    function generateReportFromResults() {
+    async function generateReportFromResults() {
       const results = Array.isArray(state.results) ? state.results : [];
       if (!results.length) {
         showToast('보고서를 생성할 결과가 없습니다. 먼저 설문을 분류해 주세요.', 'warning');
@@ -6708,8 +6860,40 @@
       reportState.usage = null;
       reportState.generatedAt = '';
       reportState.lastDurationMs = 0;
+      reportState.analysisPayload = null;
+      reportState.savedMeta = null;
+      reportState.savedReportId = '';
+      reportState.savedFromD1 = false;
+      reportState.savedReports = [];
+      const errorBox = document.getElementById('reportErrorBox');
+      if (errorBox) errorBox.classList.add('hidden');
       openReportModal();
-      runReportGeneration();
+      updateReportSavedBadge();
+      updateReportSavedSelect();
+
+      // 로그인 + 저장된 공식 Worker 프로젝트면 먼저 D1 저장본을 확인한다(있으면 API 비용 0으로 즉시 표시).
+      const savedCtx = reportSavedContext();
+      if (savedCtx) {
+        let list = null;
+        reportState.running = true;
+        updateReportActionButtons();
+        try {
+          list = await fetchSavedReportsList(savedCtx);
+        } catch (e) {
+          list = null; // 오프라인·일시 오류 → 기존 직접 생성 흐름으로 폴백
+        }
+        reportState.running = false;
+        if (Array.isArray(list) && list.length > 0) {
+          reportState.savedReports = list;
+          if (list[0].meta && list[0].meta.projectName) reportState.projectName = String(list[0].meta.projectName);
+          updateReportModalSubtitle();
+          updateReportSavedSelect();
+          await loadSavedReportById(savedCtx, list[0].id);
+          return; // 저장본 로드 실패 시에도 비용 드는 자동 재생성은 하지 않는다
+        }
+        updateReportActionButtons();
+      }
+      await runReportGeneration();
     }
 
     function regenerateReport() {
@@ -6719,6 +6903,10 @@
         return;
       }
       reportState.markdown = '';
+      reportState.savedReportId = '';
+      reportState.savedFromD1 = false;
+      reportState.savedMeta = null;
+      updateReportSavedBadge();
       runReportGeneration();
     }
 
@@ -6731,15 +6919,22 @@
       if (errorBox) errorBox.classList.add('hidden');
       if (content) content.innerHTML = '';
       if (metaEl) { metaEl.classList.add('hidden'); metaEl.textContent = ''; }
+      reportState.savedFromD1 = false;
+      reportState.savedReportId = '';
+      updateReportSavedBadge();
       updateReportActionButtons();
       setReportModalProgress(1);
       try {
         await new Promise(resolve => setTimeout(resolve, 0));
         const analysis = buildReportAnalysisPayload();
         reportState.analysisPayload = analysis;
+        reportState.savedMeta = null;
         reportState.projectName = (analysis.meta && analysis.meta.projectName) || '';
         updateReportModalSubtitle();
-        const bodyText = JSON.stringify({ analysis });
+        const savedCtx = reportSavedContext();
+        const payload = { analysis };
+        if (savedCtx && savedCtx.projectId) payload.projectId = savedCtx.projectId;
+        const bodyText = JSON.stringify(payload);
         if (bodyText.length > REPORT_MAX_PAYLOAD_CHARS) {
           throw new Error('분석 데이터가 너무 커서 전송할 수 없습니다. (최대 400KB) 주관식 응답을 줄이거나 문항을 나눠 다시 시도해 주세요.');
         }
@@ -6766,6 +6961,27 @@
         reportState.usage = data.usage || null;
         reportState.generatedAt = data.generatedAt || new Date().toISOString();
         reportState.lastDurationMs = Date.now() - startedAt;
+        reportState.savedFromD1 = Boolean(savedCtx && data.saved === true);
+        reportState.savedReportId = reportState.savedFromD1 && data.reportId ? String(data.reportId) : '';
+        if (reportState.savedFromD1 && reportState.savedReportId) {
+          const costInfo = data.usage ? computeReportCost(data.usage) : null;
+          const metaEntry = {
+            id: reportState.savedReportId,
+            projectId: savedCtx.projectId,
+            model: reportState.model,
+            costUsd: costInfo ? costInfo.costUsd : null,
+            durationMs: reportState.lastDurationMs,
+            meta: {
+              projectName: reportState.projectName,
+              totalRespondents: analysis.meta ? analysis.meta.totalRespondents : 0,
+              questionCount: analysis.meta ? analysis.meta.questionCount : 0,
+            },
+            createdAt: reportState.generatedAt,
+          };
+          reportState.savedReports = [metaEntry]
+            .concat((reportState.savedReports || []).filter(item => item && String(item.id) !== reportState.savedReportId))
+            .slice(0, 20);
+        }
         setReportModalProgress(3);
         renderReportResult();
       } catch (err) {
