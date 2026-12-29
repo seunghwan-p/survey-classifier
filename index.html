@@ -3292,6 +3292,7 @@
           model: data.model || 'claude-haiku-5-5',
           answers: data.answers || {},
           usage: data.usage || null,
+          ...(data.escalated ? { escalated: true, haikuUsage: data.haikuUsage || null, sonnetUsage: data.sonnetUsage || null } : {}),
         };
       } catch (e) {
         return null;
@@ -3381,7 +3382,7 @@
       };
       if (btn) btn.disabled = true;
       updateHaikuProgress(0);
-      const summary = { calls: 0, updated: 0, promoted: 0, keptReview: 0, agreed: 0, mismatched: 0, inputTokens: 0, outputTokens: 0, estimatedUsd: 0, failedPages: 0 };
+      const summary = { calls: 0, updated: 0, promoted: 0, keptReview: 0, agreed: 0, mismatched: 0, inputTokens: 0, outputTokens: 0, sonnetInputTokens: 0, sonnetOutputTokens: 0, estimatedUsd: 0, failedPages: 0 };
       const choiceThr = Number(state.settings.choiceThreshold) || 0.85;
       const openReviewR = state.reviewIndex >= 0 ? state.results[state.reviewIndex] : null;
       let touchedOpenReview = false;
@@ -3406,8 +3407,17 @@
               }
               summary.calls++;
               const usage = resp.usage || {};
-              summary.inputTokens += Number(usage.input_tokens) || 0;
-              summary.outputTokens += Number(usage.output_tokens) || 0;
+              if (resp.escalated) {
+                const hUsage = resp.haikuUsage || {};
+                const sUsage = resp.sonnetUsage || {};
+                summary.inputTokens += (Number(hUsage.input_tokens) || 0) + (Number(sUsage.input_tokens) || 0);
+                summary.outputTokens += (Number(hUsage.output_tokens) || 0) + (Number(sUsage.output_tokens) || 0);
+                summary.sonnetInputTokens += Number(sUsage.input_tokens) || 0;
+                summary.sonnetOutputTokens += Number(sUsage.output_tokens) || 0;
+              } else {
+                summary.inputTokens += Number(usage.input_tokens) || 0;
+                summary.outputTokens += Number(usage.output_tokens) || 0;
+              }
 
               t.questions.forEach(q => {
                 const ans = r.answers[q.id];
@@ -3465,8 +3475,8 @@
                 // Haiku 5.5 결과·확률을 기준으로 답과 확률을 덮어쓴다
                 ans.value = finalVal;
                 ans.confidence = hConf;
-                ans.model = 'claude-haiku-5-5';
-                ans.escalated = false;
+                ans.model = (h && h.model) ? String(h.model) : (resp.model || 'claude-haiku-5-5');
+                ans.escalated = Boolean(h && h.escalated);
                 // 판독불가·복수선택·보기 외 값·임계값 미만이면 검수 유지, 그 외에는 자동 완료 승격
                 ans.needsReview = keepReview;
                 summary.updated++;
@@ -3490,7 +3500,7 @@
         if (btn) { btn.disabled = false; btn.textContent = 'Haiku 교차검증'; }
       }
 
-      summary.estimatedUsd = (summary.inputTokens * 0.10 + summary.outputTokens * 0.50) / 1e6;
+      summary.estimatedUsd = ((summary.inputTokens - summary.sonnetInputTokens) * 0.10 + (summary.outputTokens - summary.sonnetOutputTokens) * 0.50 + summary.sonnetInputTokens * 3 + summary.sonnetOutputTokens * 15) / 1e6;
       state.haikuSummary = summary;
       if (typeof scMarkResultsFullSync === 'function') scMarkResultsFullSync();
       await saveMetaToLocal();

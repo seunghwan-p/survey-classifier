@@ -1587,11 +1587,12 @@ export default {
           }
           return item;
         });
-        const hasMultiSelect = sanitizedQuestions.some((q) => q.multiSelect === true);
-
-        const baseVerifyPrompt = `설문지 스캔 페이지 이미지입니다. 아래 요청된 객관식 문항 각각에 대해 응답자가 실제로 표시한 체크(✓, V), 동그라미(○), 칠해진 보기를 정확히 판독해 JSON 객체 하나만 출력하세요.\n\n문항 목록(JSON):\n${JSON.stringify(sanitizedQuestions, null, 2)}\n\n출력 형식(JSON 외 설명·마크다운 금지):\n{"answers":{"<id>":{"value":"<option|미응답|복수선택|판독불가>","confidence":0}}}\n\n규칙:\n- 각 문항은 반드시 해당 문항의 options 목록에 있는 정확한 보기 문자열 하나를 value로 고르세요(목록에 없는 문자열을 새로 만들지 마세요).\n- 전혀 표시가 없으면 value는 "미응답", confidence는 높게(예: 95) 주세요.\n- 두 개 이상의 보기에 표시가 있으면 value는 "복수선택"으로 주세요.\n- 흐리거나 겹쳐서 불분명하면 가장 유력한 보기를 고르되 confidence를 낮추세요(0~100, 예: 55).\n- 아예 판독할 수 없으면 value는 "판독불가", confidence는 0으로 주세요.\n- 요청된 모든 문항 id를 빠짐없이 answers에 넣으세요.\n- 순수 JSON 객체만 출력하고 설명이나 코드펜스를 붙이지 마세요.`;
+        const buildVerifyPrompt = (qs) => {
+          const baseVerifyPrompt = `설문지 스캔 페이지 이미지입니다. 아래 요청된 객관식 문항 각각에 대해 응답자가 실제로 표시한 체크(✓, V), 동그라미(○), 칠해진 보기를 정확히 판독해 JSON 객체 하나만 출력하세요.\n\n문항 목록(JSON):\n${JSON.stringify(qs, null, 2)}\n\n출력 형식(JSON 외 설명·마크다운 금지):\n{"answers":{"<id>":{"value":"<option|미응답|복수선택|판독불가>","confidence":0}}}\n\n규칙:\n- 각 문항은 반드시 해당 문항의 options 목록에 있는 정확한 보기 문자열 하나를 value로 고르세요(목록에 없는 문자열을 새로 만들지 마세요).\n- 전혀 표시가 없으면 value는 "미응답", confidence는 높게(예: 95) 주세요.\n- 두 개 이상의 보기에 표시가 있으면 value는 "복수선택"으로 주세요.\n- 흐리거나 겹쳐서 불분명하면 가장 유력한 보기를 고르되 confidence를 낮추세요(0~100, 예: 55).\n- 아예 판독할 수 없으면 value는 "판독불가", confidence는 0으로 주세요.\n- 요청된 모든 문항 id를 빠짐없이 answers에 넣으세요.\n- 순수 JSON 객체만 출력하고 설명이나 코드펜스를 붙이지 마세요.`;
+          return baseVerifyPrompt + (qs.some((q) => q.multiSelect === true) ? multiSelectRules : "");
+        };
         const multiSelectRules = `\n\n복수선택 규칙 (multiSelect: true / label "[복수선택 / 모두 선택]" 문항에만 적용):\n- 복수선택 문항에는 위의 "두 개 이상의 보기에 표시가 있으면 복수선택" 규칙을 적용하지 말고, 표시가 있는 보기를 전부 찾아 value에 해당 보기 문자열을 쉼표(, )로 구분해 나열하세요(예: "18, 19, 21, 22, 25").\n- 각 보기(원/번호) 하나하나를 빠짐없이 확인하세요. 체크(✓·V)는 긴 획의 꼬리가 아니라 체크의 꼭짓점(모서리·꼭지)이 실제로 어느 원/번호 위에 찍혀 있는지를 보고 판단하세요. 긴 위·아래 획의 꼬리가 옆 줄을 스쳐 지나가도 그 옆 줄을 선택된 것으로 착각하지 마세요.\n- 표시가 하나도 없으면 value는 "미응답", confidence는 높게(예: 95) 주세요.\n- 흐리거나 겹쳐서 불분명하면 가장 유력한 보기를 모두 고르되 confidence를 낮추세요(0~100, 예: 55).\n- 보기 문자열은 반드시 해당 문항 options에 있는 값 그대로 쓰세요(목록에 없는 문자열을 새로 만들지 마세요).`;
-        const verifyPrompt = baseVerifyPrompt + (hasMultiSelect ? multiSelectRules : "");
+        const verifyPrompt = buildVerifyPrompt(sanitizedQuestions);
 
         const claudeRes = await callClaudeJson({
           model: "claude-haiku-5-5",
@@ -1629,9 +1630,7 @@ export default {
           }
           return { value: picked.join(", "), confidence };
         };
-        const answers = {};
-        for (const q of sanitizedQuestions) {
-          const raw = rawAnswers[q.id];
+        const normalizeAnswer = (q, raw) => {
           let rawValue = "";
           let confidence = 0;
           let hasRaw = false;
@@ -1661,14 +1660,72 @@ export default {
               confidence = 0;
             }
           }
-          answers[q.id] = { value, confidence };
+          return { value, confidence };
+        };
+        const buildAnswers = (qs, rawMap) => {
+          const out = {};
+          for (const q of qs) out[q.id] = normalizeAnswer(q, rawMap ? rawMap[q.id] : null);
+          return out;
+        };
+        const answers = buildAnswers(sanitizedQuestions, rawAnswers);
+
+        // 복수선택(multiSelect) 문항만 Haiku 1차 판독이 저신뢰(<85) 또는 판독불가면 Sonnet 5.6으로 2차 판독한다. 단일선택은 승격하지 않는다.
+        const escalationQuestions = sanitizedQuestions.filter((q) => q.multiSelect === true
+          && (answers[q.id].value === "판독불가" || answers[q.id].confidence < 85));
+        let escalated = false;
+        let sonnetUsage = null;
+
+        if (escalationQuestions.length > 0) {
+          try {
+            const sonnetRes = await callClaudeJson({
+              model: "claude-sonnet-5-6",
+              maxTokens: 2048,
+              img,
+              prompt: buildVerifyPrompt(escalationQuestions),
+            });
+            const sonnetParsed = sonnetRes.parsed && typeof sonnetRes.parsed === "object" ? sonnetRes.parsed : {};
+            const sonnetRaw = sonnetParsed.answers && typeof sonnetParsed.answers === "object" ? sonnetParsed.answers : {};
+            const sonnetAnswers = buildAnswers(escalationQuestions, sonnetRaw);
+            for (const q of escalationQuestions) {
+              answers[q.id] = {
+                value: sonnetAnswers[q.id].value,
+                confidence: sonnetAnswers[q.id].confidence,
+                model: sonnetRes.model || "claude-sonnet-5-6",
+                escalated: true,
+              };
+            }
+            sonnetUsage = sonnetRes.usage || null;
+            escalated = true;
+          } catch (sonnetErr) {
+            // 2차 판독 실패 시에는 Haiku 1차 결과를 그대로 사용한다.
+            sonnetUsage = null;
+            escalated = false;
+          }
         }
+
+        const sumUsage = (a, b) => {
+          if (!a && !b) return null;
+          if (!a) return b;
+          if (!b) return a;
+          const out = Object.assign({}, a);
+          for (const k of Object.keys(b)) {
+            const bv = b[k];
+            if (typeof bv === "number" && Number.isFinite(bv)) {
+              out[k] = (typeof out[k] === "number" && Number.isFinite(out[k]) ? out[k] : 0) + bv;
+            }
+          }
+          return out;
+        };
+        const haikuUsage = claudeRes.usage || null;
 
         return jsonResponse({
           ok: true,
           model: claudeRes.model || "claude-haiku-5-5",
+          escalated,
           answers,
-          usage: claudeRes.usage || null,
+          usage: sumUsage(haikuUsage, sonnetUsage),
+          haikuUsage,
+          sonnetUsage,
         }, 200);
       } catch (err) {
         const status = err && err.isTimeout ? 504 : (err && err.status && err.status >= 400 ? 502 : 500);
