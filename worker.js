@@ -1180,6 +1180,32 @@ const REPORT_REPORT_TASK_TEMPLATE = `작성 형식(정확히 아래 6개 섹션 
 - 표는 마크다운 파이프 표(| 항목 | 값 |)를 써도 좋지만 4열을 넘기지 마세요(단, 섹션 1의 핵심 개선 과제 TOP 3~5 표는 5열 고정 형식을 그대로 사용).
 - JSON에 없는 내용은 추측하지 말고 "데이터 없음"이라고 표시하세요.`;
 
+// ---- 보고서 대상 독자(경영진용 | 연구용) ----
+// style(또는 audience) allowlist. 기본은 경영진용(executive).
+// 위 REPORT_SYSTEM_PROMPT 의 사실·안전·Bonferroni·사실/가설·검수 금지 규칙은 두 유형 모두에 그대로 적용된다.
+const REPORT_STYLE_ALLOWLIST = ["executive", "research"];
+const REPORT_STYLE_DEFAULT = "executive";
+
+const REPORT_STYLE_TASK_DIRECTIVES = {
+  executive: `\n\n[보고서 대상 독자: 경영진용]\n- 결론 우선(BLUF): 섹션 1 맨 앞에 의사결정에 바로 쓸 수 있는 핵심 결론 요약을 3~5줄로 제시하고, 곧바로 '핵심 개선 과제 TOP 3~5' 표를 배치하세요.\n- 개선 과제는 개별 문항 코드(q15 등) 나열식이 아니라 정보시스템·교통·시설·프로그램 같은 운영 영역 단위로 묶어 정리하세요.\n- 우선순위 근거를 '심각도 × 실행 가능성'으로 각 과제에 명시하고, 과제마다 다음 설문에서 측정할 KPI를 붙이세요.\n- 통계 용어와 어려운 전문 용어는 최소화한 간결한 실무 문장으로 쓰세요. 꼭 필요한 수치는 정확히 인용하되, 표본오차·p-value·Bonferroni 보정·결측(n, missing) 같은 방법론적 주의사항은 서두를 차지하지 않도록 섹션 1 뒤쪽의 짧은 '방법론 참고' 또는 보고서 끝에 간결히 묶어 적으세요.\n- 단, 소표본(n<30) 주의·표본 편중·수치 날조 금지·[확인된 사실]/[가설·추정] 구분·Bonferroni 보정 후 유의하지 않은 결과를 "통계적으로 유의한 차이"로 쓰지 않는 규칙·검수 문구 금지 규칙은 그대로 지키세요.`,
+  research: `\n\n[보고서 대상 독자: 연구용]\n- 학술·정책 연구 보고서 수준으로 상세하고 정밀하게 작성하세요.\n- 섹션 1은 조사 개요·표본오차·한계를 충실히 먼저 서술하고(표본 규모, marginOfError, smallSample·caveats, missingOverview, skewed 편중), 그 뒤에 핵심 개선 과제 TOP 3~5 표와 핵심 발견을 제시하세요.\n- 응답자 특성과 문항별 선택지 분포를 문항마다 상세히 제시하고, 복수선택은 분모와 제외(미체크·해당없음·무응답)를 밝히세요.\n- 통계 보고를 빠짐없이: methodology.multipleTesting의 실제 검정 수 m과 0.05/m 기준, 각 stats의 pValue·significant·bonferroniSignificant를 모두 밝히고, 통계적으로 유의하지 않은 경향성(non-significant tendencies)도 탐색적 결과로 빠뜨리지 말고 보고하세요.\n- 교차분석은 집단별 표본 수(n)와 분포를 함께 제시하고, 표본이 작은 집단의 해석 한계를 명시하세요.\n- 주관식 응답은 응답자 ID와 함께 원문(verbatim)을 그대로 인용하세요.\n- 방법론적 주의사항(caveats, p-value 해석 주의, 소표본, 표본 편중, 결측)을 충실히 서술하되, 수치 날조 금지·[확인된 사실]/[가설·추정] 구분·검수 문구 금지 규칙은 그대로 지키세요.`,
+};
+
+const REPORT_STYLE_REVISE_DIRECTIVES = {
+  executive: `\n\n[수정본 대상 독자: 경영진용]\n수정 후에도 경영진용 구성을 유지하세요: 섹션 1 맨 앞 핵심 결론(BLUF) 요약과 '핵심 개선 과제 TOP 3~5' 표, 운영 영역(정보시스템·교통·시설·프로그램 등) 단위 묶음, '심각도 × 실행 가능성' 우선순위 근거와 다음 설문 KPI, 간결한 실무 문장, 방법론적 주의사항은 짧은 참고로 정리. 기존 수치·[확인된 사실]/[가설·추정]·Bonferroni 구분·검수 문구 금지 규칙은 그대로 유지하세요.`,
+  research: `\n\n[수정본 대상 독자: 연구용]\n수정 후에도 연구용 구성을 유지하세요: 조사 개요·표본오차·한계를 충실히 서술하고, 문항별 상세 분포·교차분석 집단별 표본 수(n)·Bonferroni 보정의 m과 0.05/m·pValue/significant/bonferroniSignificant·유의하지 않은 경향성(non-significant tendencies)·주관식 원문(verbatim) 인용·방법론적 주의사항을 빠짐없이 유지하세요. 기존 수치·[확인된 사실]/[가설·추정]·검수 문구 금지 규칙은 그대로 유지하세요.`,
+};
+
+// style(비어 있으면 audience 대체) 을 allowlist 로 검증한다. 빈 값·누락은 기본 executive.
+function resolveReportStyle(reqData) {
+  const pick = (v) => (v !== undefined && v !== null && v !== "" ? v : null);
+  let raw = pick(reqData && reqData.style);
+  if (raw === null) raw = pick(reqData && reqData.audience);
+  if (raw === null) return { ok: true, style: REPORT_STYLE_DEFAULT };
+  if (typeof raw !== "string" || !REPORT_STYLE_ALLOWLIST.includes(raw)) return { ok: false, style: null };
+  return { ok: true, style: raw };
+}
+
 const REPORT_FOLLOWUP_RULES = `당신은 직전에 작성된 설문 분석 보고서에 대한 후속 질문에 답합니다.
 
 후속 질문 절대 규칙:
@@ -2499,6 +2525,11 @@ export default {
           }
           reportChosenModel = requestedModel;
         }
+        const styleResolved = resolveReportStyle(reqData);
+        if (!styleResolved.ok) {
+          return jsonResponse({ error: "지원하지 않는 보고서 유형입니다. (지원: executive, research)" }, 400);
+        }
+        const reportStyle = styleResolved.style;
         const reportCachedPrefix = buildReportCachedPrefix(analysisJson);
 
         const claudeResp = await fetchWithTimeout("https://api.anthropic.com/v1/messages", {
@@ -2516,7 +2547,7 @@ export default {
               role: "user",
               content: [
                 reportCachedPrefix.analysisBlock,
-                { type: "text", text: REPORT_REPORT_TASK_TEMPLATE },
+                { type: "text", text: REPORT_REPORT_TASK_TEMPLATE + REPORT_STYLE_TASK_DIRECTIVES[reportStyle] },
               ],
             }],
           }),
@@ -2588,6 +2619,7 @@ export default {
                 projectName: analysisMeta.projectName != null ? String(analysisMeta.projectName).slice(0, 200) : "",
                 totalRespondents: Number(analysisMeta.totalRespondents) || 0,
                 questionCount: Number(analysisMeta.questionCount) || 0,
+                style: reportStyle,
               };
               await env.DB
                 .prepare("INSERT INTO project_reports (id, project_id, user_id, markdown, model, usage_json, cost_usd, duration_ms, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
@@ -2677,8 +2709,14 @@ export default {
         if (isReviseMode && !reportMarkdown) {
           return jsonResponse({ error: "수정할 보고서 본문(reportMarkdown)이 필요합니다." }, 400);
         }
+        let reviseStyle = REPORT_STYLE_DEFAULT;
         let reviseProjectId = "";
         if (isReviseMode) {
+          const reviseStyleResolved = resolveReportStyle(reqData);
+          if (!reviseStyleResolved.ok) {
+            return jsonResponse({ error: "지원하지 않는 보고서 유형입니다. (지원: executive, research)" }, 400);
+          }
+          reviseStyle = reviseStyleResolved.style;
           const rawRevisePid = reqData.projectId != null ? String(reqData.projectId).trim() : "";
           if (rawRevisePid && rawRevisePid.length <= 200) reviseProjectId = rawRevisePid;
         }
@@ -2686,7 +2724,7 @@ export default {
         let followupTaskText = "";
         if (isReviseMode) {
           // 보고서 전체 재작성: 현재 보고서 + 사용자 수정 지시를 캐시 접두사 뒤에 붙인다.
-          followupTaskText = `${REPORT_REVISE_RULES}\n\n[현재 분석 보고서]\n${reportMarkdown}\n\n[사용자 수정 지시]\n${question}`;
+          followupTaskText = `${REPORT_REVISE_RULES}${REPORT_STYLE_REVISE_DIRECTIVES[reviseStyle]}\n\n[현재 분석 보고서]\n${reportMarkdown}\n\n[사용자 수정 지시]\n${question}`;
         } else {
           // 이전 질문·답변(선택): 최근 몇 턴만 역할·길이를 정리해 넣는다.
           const historyIn = Array.isArray(reqData.history) ? reqData.history : [];
@@ -2778,6 +2816,7 @@ export default {
                   totalRespondents: Number(analysisMeta.totalRespondents) || 0,
                   questionCount: Number(analysisMeta.questionCount) || 0,
                   revised: true,
+                  style: reviseStyle,
                 };
                 const revisedAt = new Date().toISOString();
                 await env.DB
