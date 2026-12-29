@@ -713,6 +713,295 @@ function calcClaudeCostUsd(model, usage) {
   return Math.round(usd * 1e6) / 1e6;
 }
 
+// 완성된 보고서 본문을 project_reports 에 새 버전으로 저장한다(소유 프로젝트 확인, 실패는 비치명적).
+// 스트리밍(generate-report·revise)과 비스트리밍 응답이 같이 쓴다. 저장되지 않으면 reportId 는 null.
+async function saveProjectReportToD1(env, opts) {
+  try {
+    if (!env || !env.DB) return { saved: false, reportId: null };
+    const projectId = opts && opts.projectId ? String(opts.projectId) : "";
+    if (!projectId) return { saved: false, reportId: null };
+    const ownerRow = await env.DB
+      .prepare("SELECT id FROM projects WHERE id = ? AND user_id = ?")
+      .bind(projectId, opts.aiUserId)
+      .first();
+    if (!ownerRow) return { saved: false, reportId: null };
+    if (!opts.markdown || opts.markdown.length > MAX_PROJECT_REPORT_MARKDOWN_CHARS) {
+      throw new Error("report markdown too large to store");
+    }
+    await ensureProjectReportsTable(env.DB);
+    const reportId = "r_" + randomHex(12);
+    const usageObj = opts.usage && typeof opts.usage === "object" ? opts.usage : null;
+    await env.DB
+      .prepare("INSERT INTO project_reports (id, project_id, user_id, markdown, model, usage_json, cost_usd, duration_ms, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(
+        reportId,
+        projectId,
+        opts.aiUserId,
+        opts.markdown,
+        opts.model,
+        usageObj ? JSON.stringify(usageObj) : null,
+        calcClaudeCostUsd(opts.model, usageObj),
+        opts.durationMs,
+        JSON.stringify(opts.meta || {}),
+        opts.createdAt
+      )
+      .run();
+    return { saved: true, reportId };
+  } catch (saveErr) {
+    safeServerLog("error", opts && opts.label ? opts.label : "[project-reports] save failed:", saveErr);
+    return { saved: false, reportId: null };
+  }
+}
+
+// ---- Anthropic SSE(Server-Sent Events) 스트리밍 헬퍼 ----
+// /generate-report 와 /report-followup(revise) 이 공유한다.
+// - 업스트림이 스트림 시작 전에 non-2xx 를 주면 일반 JSON 오류(aiErrorBody)로 그대로 반환한다.
+// - 응답 헤더를 즉시 text/event-stream 으로 돌려주고(: ping 주석 먼저), content_block_delta(text_delta)를 바로 중계한다.
+// - message_stop 으로 정상 완료되고 본문이 있을 때만 잔액 차감·D1 저장 후 done 이벤트를 보낸다. 오류·중단·빈 응답이면 저장하지 않는다.
+function anthropicSseFrame(event, data) {
+  return "event: " + event + "\ndata: " + JSON.stringify(data) + "\n\n";
+}
+
+// message_start.message.usage(입력·캐시 토큰) 와 message_delta.usage(출력 토큰) 를 실제 값으로 덮어써 합친다.
+function mergeAnthropicStreamUsage(base, add) {
+  const out = base && typeof base === "object" ? Object.assign({}, base) : {};
+  if (add && typeof add === "object") {
+    const keys = ["input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"];
+    for (const k of keys) {
+      if (add[k] !== undefined && add[k] !== null && Number.isFinite(Number(add[k]))) out[k] = Number(add[k]);
+    }
+  }
+  return out;
+}
+
+async function handleAnthropicSseStream(env, opts) {
+  const label = String((opts && opts.label) || "report-stream");
+  const requestedModel = opts.model;
+  const startedAt = typeof opts.startedAt === "number" ? opts.startedAt : Date.now();
+
+  let claudeResp = null;
+  try {
+    claudeResp = await fetchWithTimeout("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": env.ANTHROPIC_API_KEY,
+        "anthropic-version": "2026-10-21",
+      },
+      body: JSON.stringify({
+        model: requestedModel,
+        max_tokens: opts.maxTokens,
+        stream: true,
+        system: opts.system,
+        messages: opts.messages,
+      }),
+    }, opts.timeoutMs);
+  } catch (err) {
+    const status = err && err.isTimeout ? 504 : 500;
+    return jsonResponse(aiErrorBody(status, label, err), status);
+  }
+
+  if (!claudeResp.ok) {
+    let detail = "";
+    try { detail = await claudeResp.text(); } catch (e) {}
+    return jsonResponse(aiErrorBody(claudeResp.status, label, { detail }), claudeResp.status);
+  }
+  if (!claudeResp.body || typeof claudeResp.body.getReader !== "function") {
+    return jsonResponse(aiErrorBody(502, label, { detail: "upstream stream body missing" }), 502);
+  }
+
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  const stream = new ReadableStream({
+    async start(controller) {
+      let closed = false;
+      const push = (text) => {
+        if (closed) return;
+        try { controller.enqueue(encoder.encode(text)); } catch (e) { closed = true; }
+      };
+      const send = (event, data) => push(anthropicSseFrame(event, data));
+      const fail = (message, detail) => {
+        if (detail !== undefined) safeServerLog("error", "[" + label + "] stream error:", detail);
+        send("error", { error: message });
+      };
+
+      // 응답 헤더/첫 바이트를 즉시 흘려 보내고(Cloudflare 524 방지), 오래 걸리는 thinking 구간에도 연결이 살아 있게 한다.
+      push(": ping\n\n");
+      try {
+        const reader = claudeResp.body.getReader();
+        let buffer = "";
+        let fullText = "";
+        let usage = null;
+        let stopReason = null;
+        let thinkingNotified = false;
+        let completed = false;
+        let failed = false;
+
+        const notifyThinking = () => {
+          if (thinkingNotified) return;
+          thinkingNotified = true;
+          send("status", { phase: "thinking" });
+        };
+
+        const handleEvent = (rawBlock) => {
+          const lines = String(rawBlock).split("\n");
+          let eventName = "message";
+          const dataLines = [];
+          for (const line of lines) {
+            if (!line || line.charAt(0) === ":") continue;
+            if (line.indexOf("event:") === 0) eventName = line.slice(6).trim();
+            else if (line.indexOf("data:") === 0) dataLines.push(line.slice(5).replace(/^ /, ""));
+          }
+          if (!dataLines.length) return;
+          let payload = null;
+          try { payload = JSON.parse(dataLines.join("\n")); } catch (e) { payload = null; }
+          if (!payload || typeof payload !== "object") return;
+          const type = payload.type || eventName;
+          if (type === "message_start") {
+            const msg = payload.message && typeof payload.message === "object" ? payload.message : {};
+            usage = mergeAnthropicStreamUsage(usage, msg.usage);
+            if (msg.stop_reason) stopReason = msg.stop_reason;
+          } else if (type === "content_block_start") {
+            const block = payload.content_block && typeof payload.content_block === "object" ? payload.content_block : {};
+            if (block.type === "thinking" || block.type === "redacted_thinking") notifyThinking();
+          } else if (type === "content_block_delta") {
+            const delta = payload.delta && typeof payload.delta === "object" ? payload.delta : {};
+            if (delta.type === "text_delta") {
+              if (typeof delta.text === "string" && delta.text) {
+                fullText += delta.text;
+                send("delta", { text: delta.text });
+              }
+            } else if (delta.type === "thinking_delta") {
+              // thinking 본문은 보고서에 넣지 않고, 생각이 시작됐다는 상태만 한 번 알린다.
+              notifyThinking();
+            }
+          } else if (type === "message_delta") {
+            usage = mergeAnthropicStreamUsage(usage, payload.usage);
+            const d = payload.delta && typeof payload.delta === "object" ? payload.delta : {};
+            if (d.stop_reason) stopReason = d.stop_reason;
+          } else if (type === "message_stop") {
+            completed = true;
+          } else if (type === "error") {
+            const errObj = payload.error && typeof payload.error === "object" ? payload.error : {};
+            failed = true;
+            fail("AI 처리 중 오류가 발생했습니다. 다시 시도해 주세요.", { detail: errObj.message || payload });
+          }
+        };
+
+        while (!completed && !failed) {
+          const step = await reader.read();
+          if (step.done) break;
+          const value = step.value;
+          if (typeof value === "string") buffer += value;
+          else buffer += decoder.decode(value, { stream: true });
+          buffer = buffer.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+          let sep = buffer.indexOf("\n\n");
+          while (sep !== -1) {
+            const block = buffer.slice(0, sep);
+            buffer = buffer.slice(sep + 2);
+            if (block.trim()) handleEvent(block);
+            if (completed || failed) break;
+            sep = buffer.indexOf("\n\n");
+          }
+        }
+        if (!completed && !failed) {
+          // 스트림이 닫히기 직전 남은 버퍼에 message_stop 이 아직 들어 있는 경우를 처리한다.
+          let tail = buffer;
+          try { tail += decoder.decode(); } catch (e) {}
+          tail = tail.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+          if (tail.trim()) handleEvent(tail);
+        }
+        try { if (typeof reader.releaseLock === "function") reader.releaseLock(); } catch (e) {}
+
+        if (failed) {
+          closed = true;
+          try { controller.close(); } catch (e) {}
+          return;
+        }
+        if (!completed) {
+          fail("AI 보고서 스트림이 완료되지 않았습니다. 다시 시도해 주세요.");
+          closed = true;
+          try { controller.close(); } catch (e) {}
+          return;
+        }
+
+        // 정상 완료(message_stop) 확인 후에만 코드 펜스 제거·잔액 차감·D1 저장·done 이벤트를 수행한다.
+        const rawMarkdown = fullText.trim();
+        const generatedAt = new Date().toISOString();
+        const truncated = stopReason === "max_tokens";
+        const finalUsage = usage && typeof usage === "object" ? usage : null;
+        const costUsd = calcClaudeCostUsd(requestedModel, finalUsage);
+        await deductClaudeBalance(env.DB, requestedModel, finalUsage, opts.aiUserId);
+
+        if (!rawMarkdown) {
+          fail("AI 보고서 응답이 비어 있습니다. 다시 시도해 주세요.", { detail: "empty markdown response" });
+          closed = true;
+          try { controller.close(); } catch (e) {}
+          return;
+        }
+        const cleanedMarkdown = rawMarkdown
+          .replace(/^```(?:markdown|md)?\s*/i, "")
+          .replace(/\s*```$/, "")
+          .trim();
+        const finalMarkdown = cleanedMarkdown || rawMarkdown;
+        const clientDuration = Number(opts.clientDurationMs);
+        const durationMs = opts.clientDurationMs !== undefined && opts.clientDurationMs !== null && Number.isFinite(clientDuration) && clientDuration >= 0
+          ? Math.round(clientDuration)
+          : Math.max(0, Date.now() - startedAt);
+
+        let extra = {};
+        try {
+          if (typeof opts.finalize === "function") {
+            extra = (await opts.finalize({
+              markdown: finalMarkdown,
+              usage: finalUsage,
+              costUsd,
+              truncated,
+              stopReason,
+              model: requestedModel,
+              generatedAt,
+              durationMs,
+            })) || {};
+          }
+        } catch (finalErr) {
+          safeServerLog("error", "[" + label + "] finalize failed:", finalErr);
+        }
+
+        const donePayload = Object.assign(
+          { ok: true },
+          opts.donePrefix && typeof opts.donePrefix === "object" ? opts.donePrefix : {},
+          {
+            markdown: finalMarkdown,
+            model: requestedModel,
+            usage: finalUsage,
+            costUsd,
+            truncated,
+          },
+          extra,
+          { generatedAt, style: opts.style || REPORT_STYLE_DEFAULT }
+        );
+        send("done", donePayload);
+        closed = true;
+        try { controller.close(); } catch (e) {}
+      } catch (err) {
+        fail("AI 보고서 스트림 처리 중 오류가 발생했습니다. 다시 시도해 주세요.", err);
+        closed = true;
+        try { controller.close(); } catch (e) {}
+      }
+    },
+  });
+
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      ...corsHeaders,
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache",
+      "Connection": "keep-alive",
+    },
+  });
+}
+
 // ---- 관리자 전용 Claude 예상 잔액(D1 app_meta / key = claude_balance) ----
 async function ensureBalanceTable(db) {
   if (!db) return false;
@@ -2819,6 +3108,52 @@ export default {
         const reportStyle = styleResolved.style;
         const reportCachedPrefix = buildReportCachedPrefix(analysisJson);
 
+        // stream:true 이면 SSE 로 실시간 중계한다(같은 모델·캐시 접두사·상한 65,536 토큰).
+        if (reqData.stream === true) {
+          return await handleAnthropicSseStream(env, {
+            label: "generate-report",
+            aiUserId: aiUser.id,
+            model: reportChosenModel,
+            maxTokens: 65536,
+            timeoutMs: GENERATE_REPORT_FETCH_TIMEOUT_MS,
+            startedAt: reportStartedAt,
+            clientDurationMs: reqData.durationMs,
+            style: reportStyle,
+            system: reportCachedPrefix.system,
+            messages: [{
+              role: "user",
+              content: [
+                reportCachedPrefix.analysisBlock,
+                { type: "text", text: REPORT_REPORT_TASK_TEMPLATE + REPORT_STYLE_TASK_DIRECTIVES[reportStyle] },
+              ],
+            }],
+            finalize: async ({ markdown, usage: streamUsage, truncated, model: streamModel, generatedAt, durationMs }) => {
+              const analysisMeta = analysis && analysis.meta && typeof analysis.meta === "object" && !Array.isArray(analysis.meta)
+                ? analysis.meta
+                : {};
+              const reportMeta = {
+                projectName: analysisMeta.projectName != null ? String(analysisMeta.projectName).slice(0, 200) : "",
+                totalRespondents: Number(analysisMeta.totalRespondents) || 0,
+                questionCount: Number(analysisMeta.questionCount) || 0,
+                style: reportStyle,
+              };
+              if (truncated) reportMeta.truncated = true;
+              const savedRes = await saveProjectReportToD1(env, {
+                label: "[generate-report] report save failed:",
+                aiUserId: aiUser.id,
+                projectId: reportProjectId,
+                markdown,
+                model: streamModel,
+                usage: streamUsage,
+                durationMs,
+                meta: reportMeta,
+                createdAt: generatedAt,
+              });
+              return { saved: savedRes.saved, reportId: savedRes.saved ? savedRes.reportId : null };
+            },
+          });
+        }
+
         const claudeResp = await fetchWithTimeout("https://api.anthropic.com/v1/messages", {
           method: "POST",
           headers: {
@@ -3036,6 +3371,58 @@ export default {
         }
 
         const cachedPrefix = buildReportCachedPrefix(analysisJson);
+
+        // 보고서 수정(revise)에 stream:true 가 오면 SSE 로 실시간 중계한다. Q&A 모드는 기존 빠른 JSON 응답을 그대로 쓴다.
+        if (isReviseMode && reqData.stream === true) {
+          return await handleAnthropicSseStream(env, {
+            label: "report-followup",
+            aiUserId: aiUser.id,
+            model: followupModel,
+            maxTokens: 65536,
+            timeoutMs: REPORT_FOLLOWUP_FETCH_TIMEOUT_MS,
+            startedAt: followupStartedAt,
+            style: reviseStyle,
+            system: cachedPrefix.system,
+            messages: [{
+              role: "user",
+              content: [
+                cachedPrefix.analysisBlock,
+                { type: "text", text: followupTaskText },
+              ],
+            }],
+            finalize: async ({ markdown, usage: streamUsage, truncated, model: streamModel, generatedAt, durationMs }) => {
+              const analysisMeta = analysis && analysis.meta && typeof analysis.meta === "object" && !Array.isArray(analysis.meta)
+                ? analysis.meta
+                : {};
+              const reportMeta = {
+                projectName: analysisMeta.projectName != null ? String(analysisMeta.projectName).slice(0, 200) : "",
+                totalRespondents: Number(analysisMeta.totalRespondents) || 0,
+                questionCount: Number(analysisMeta.questionCount) || 0,
+                revised: true,
+                style: reviseStyle,
+              };
+              if (truncated) reportMeta.truncated = true;
+              const savedRes = await saveProjectReportToD1(env, {
+                label: "[report-followup] revised report save failed:",
+                aiUserId: aiUser.id,
+                projectId: reviseProjectId,
+                markdown,
+                model: streamModel,
+                usage: streamUsage,
+                durationMs,
+                meta: reportMeta,
+                createdAt: generatedAt,
+              });
+              return {
+                mode: "revise",
+                answerMarkdown: markdown,
+                saved: savedRes.saved,
+                reportId: savedRes.saved ? savedRes.reportId : null,
+              };
+            },
+          });
+        }
+
         const claudeResp = await fetchWithTimeout("https://api.anthropic.com/v1/messages", {
           method: "POST",
           headers: {

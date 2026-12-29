@@ -5780,6 +5780,7 @@
     const REPORT_FOLLOWUP_PLACEHOLDER_QA = '예: 음향제작과만 불만 TOP 3 뽑아 줘 / 5줄 요약으로 줄여 줘';
     const REPORT_FOLLOWUP_PLACEHOLDER_REVISE = '예: 전체 톤을 총장님 보고용으로 다듬어 줘 / 3번에 음향제작과 분석 강조해 줘';
     const REPORT_USD_TO_KRW = 1440;
+    const REPORT_STREAM_RENDER_THROTTLE_MS = 150; // SSE delta 실시간 렌더 스로틀(ms)
     const REPORT_MODEL_DISPLAY = 'Sonnet 5.6';
     const REPORT_SKEW_THRESHOLD_PCT = 60; // 응답자 특성 편중(skewed) 기준: 한 범주가 유효 응답의 60% 이상
     const REPORT_MOE_Z = 1.96; // 95% 신뢰수준
@@ -6932,6 +6933,102 @@
       return html.join('\n');
     }
 
+    // ---- 보고서 SSE 스트리밍 (실시간 출력) ----
+    // 브라우저가 ReadableStream·TextDecoder 를 지원할 때만 payload.stream=true 로 요청하고,
+    // 서버가 text/event-stream 을 돌려주면 실시간으로 렌더한다. 아니면 기존 JSON 경로로 폴백한다.
+    function reportStreamingSupported() {
+      return typeof ReadableStream !== 'undefined' && typeof TextDecoder !== 'undefined';
+    }
+
+    // SSE 블록("event: ...\ndata: {...}") 하나를 파싱한다. 주석(: ping)은 null.
+    function parseReportSseBlock(block) {
+      let eventName = 'message';
+      const dataLines = [];
+      String(block).split('\n').forEach(line => {
+        if (!line || line.charAt(0) === ':') return;
+        if (line.indexOf('event:') === 0) eventName = line.slice(6).trim();
+        else if (line.indexOf('data:') === 0) dataLines.push(line.slice(5).replace(/^ /, ''));
+      });
+      if (!dataLines.length) return null;
+      let data = null;
+      try { data = JSON.parse(dataLines.join('\n')); } catch (e) { data = null; }
+      return { event: eventName || 'message', data };
+    }
+
+    // Worker 의 SSE 응답(text/event-stream)을 청크 경계와 무관하게 읽어 callbacks 로 전달하고,
+    // 마지막 done 이벤트의 data 로 resolve 한다. error 이벤트·미완료 스트림은 reject.
+    async function readReportSseStream(response, callbacks) {
+      const cb = callbacks && typeof callbacks === 'object' ? callbacks : {};
+      if (!response || !response.body || typeof response.body.getReader !== 'function') {
+        throw new Error('보고서 스트림 응답을 읽을 수 없습니다. 다시 시도해 주세요.');
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      let doneData = null;
+      let streamError = null;
+      const handleBlock = (block) => {
+        const parsed = parseReportSseBlock(block);
+        if (!parsed) return;
+        const data = parsed.data && typeof parsed.data === 'object' ? parsed.data : {};
+        if (parsed.event === 'delta') {
+          if (typeof data.text === 'string' && data.text && typeof cb.onDelta === 'function') cb.onDelta(data.text);
+        } else if (parsed.event === 'status') {
+          if (typeof cb.onStatus === 'function') cb.onStatus(data.phase ? String(data.phase) : 'thinking');
+        } else if (parsed.event === 'done') {
+          doneData = data;
+        } else if (parsed.event === 'error') {
+          streamError = new Error(data.error ? String(data.error) : '보고서 스트림 처리 중 오류가 발생했습니다.');
+        }
+      };
+      try {
+        while (!streamError && !doneData) {
+          const step = await reader.read();
+          if (step.done) break;
+          const value = step.value;
+          if (typeof value === 'string') buffer += value;
+          else buffer += decoder.decode(value, { stream: true });
+          buffer = buffer.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+          let sep = buffer.indexOf('\n\n');
+          while (sep !== -1 && !streamError && !doneData) {
+            const block = buffer.slice(0, sep);
+            buffer = buffer.slice(sep + 2);
+            if (block.trim()) handleBlock(block);
+            sep = buffer.indexOf('\n\n');
+          }
+        }
+        if (!streamError && !doneData) {
+          let tail = buffer;
+          try { tail += decoder.decode(); } catch (e) {}
+          tail = tail.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+          if (tail.trim()) handleBlock(tail);
+        }
+        if ((streamError || doneData) && typeof reader.cancel === 'function') {
+          try { await reader.cancel(); } catch (e) {}
+        }
+      } finally {
+        try { if (typeof reader.releaseLock === 'function') reader.releaseLock(); } catch (e) {}
+      }
+      if (streamError) throw streamError;
+      if (!doneData) throw new Error('보고서 스트림이 완료되지 않았습니다. 다시 시도해 주세요.');
+      return doneData;
+    }
+
+    // 스트리밍 미리보기 렌더: 스크롤이 맨 아래 근처일 때만 따라 내려간다(강제 스크롤 금지).
+    function renderReportStreamPreview(contentEl, markdown) {
+      if (!contentEl) return;
+      const scroller = contentEl.parentElement;
+      let stick = false;
+      if (scroller) {
+        const sh = Number(scroller.scrollHeight);
+        const st = Number(scroller.scrollTop);
+        const ch = Number(scroller.clientHeight);
+        stick = Number.isFinite(sh) && Number.isFinite(st) && Number.isFinite(ch) && (sh - st - ch) < 120;
+      }
+      contentEl.innerHTML = renderReportMarkdown(markdown);
+      if (stick && scroller) scroller.scrollTop = Number(scroller.scrollHeight);
+    }
+
     // worker.js 의 calcClaudeCostUsd 와 같은 단가표·같은 계산식(입력·출력·캐시 쓰기·캐시 읽기).
     function calcClaudeCostUsd(model, usage) {
       const key = String(model || '');
@@ -7262,6 +7359,8 @@
         });
         payload = { analysis, reportMarkdown: reportState.markdown, question, history, model };
       }
+      // 보고서 수정(revise)만 SSE 스트리밍 사용(Q&A 는 기존 빠른 JSON 유지). 미지원 환경은 stream 없이 JSON.
+      if (isRevise && reportStreamingSupported()) payload.stream = true;
       reportState.followupRunning = true;
       updateReportFollowupUI();
       try {
@@ -7272,7 +7371,47 @@
           signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(REPORT_FOLLOWUP_TIMEOUT_MS) : undefined,
         });
         let data = null;
-        try { data = await res.json(); } catch (e) { data = null; }
+        const resContentType = (res && res.headers && typeof res.headers.get === 'function') ? String(res.headers.get('content-type') || '') : '';
+        if (isRevise && res.ok && resContentType.indexOf('text/event-stream') !== -1) {
+          // 보고서 수정 실시간 스트림: 이전 보고서 본문은 보존해 두고, 오류·중단 시 그대로 되돌린다.
+          const previousMarkdown = reportState.markdown;
+          const live = { text: '', lastRenderAt: 0, timer: null };
+          const renderLive = () => {
+            live.timer = null;
+            live.lastRenderAt = Date.now();
+            renderReportStreamPreview(document.getElementById('reportContent'), live.text);
+          };
+          const onStreamDelta = (chunk) => {
+            live.text += chunk;
+            const wait = REPORT_STREAM_RENDER_THROTTLE_MS - (Date.now() - live.lastRenderAt);
+            if (wait <= 0) renderLive();
+            else if (!live.timer && typeof setTimeout === 'function') live.timer = setTimeout(renderLive, wait);
+          };
+          try {
+            data = await readReportSseStream(res, {
+              onStatus: (phase) => {
+                if (phase !== 'thinking') return;
+                const statusEl = document.getElementById('reportFollowupStatus');
+                if (statusEl) statusEl.textContent = '보고서 수정 중… 분석·구성 중…';
+              },
+              onDelta: onStreamDelta,
+            });
+            if (!data || data.ok !== true || typeof data.markdown !== 'string' || !data.markdown.trim()) {
+              throw new Error('보고서 수정 응답이 비어 있습니다. 다시 시도해 주세요.');
+            }
+          } catch (streamErr) {
+            if (live.timer && typeof clearTimeout === 'function') clearTimeout(live.timer);
+            live.timer = null;
+            reportState.markdown = previousMarkdown;
+            const contentEl = document.getElementById('reportContent');
+            if (contentEl) contentEl.innerHTML = renderReportMarkdown(previousMarkdown);
+            throw streamErr;
+          }
+          if (live.timer && typeof clearTimeout === 'function') clearTimeout(live.timer);
+          live.timer = null;
+        } else {
+          try { data = await res.json(); } catch (e) { data = null; }
+        }
         if (!res.ok) {
           const fallback = isRevise ? '보고서 수정에 실패했습니다.' : '후속 질문에 실패했습니다.';
           const msg = (data && data.error) ? String(data.error) : `${fallback} (HTTP ${res.status})`;
@@ -7852,6 +7991,8 @@
         const savedCtx = reportSavedContext();
         const payload = { analysis, model: getReportSelectedModel(), style: getReportSelectedStyle() };
         if (savedCtx && savedCtx.projectId) payload.projectId = savedCtx.projectId;
+        // 브라우저가 스트리밍을 지원하면 SSE(stream:true)로 받아 실시간 출력한다(미지원 환경은 기존 JSON).
+        if (reportStreamingSupported()) payload.stream = true;
         const bodyText = JSON.stringify(payload);
         if (bodyText.length > REPORT_MAX_PAYLOAD_CHARS) {
           throw new Error('분석 데이터가 너무 커서 전송할 수 없습니다. (최대 400KB) 주관식 응답을 줄이거나 문항을 나눠 다시 시도해 주세요.');
@@ -7868,7 +8009,40 @@
           signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(REPORT_GENERATE_TIMEOUT_MS) : undefined,
         });
         let data = null;
-        try { data = await res.json(); } catch (e) { data = null; }
+        const resContentType = (res && res.headers && typeof res.headers.get === 'function') ? String(res.headers.get('content-type') || '') : '';
+        if (res.ok && resContentType.indexOf('text/event-stream') !== -1) {
+          // 실시간 스트림: delta 를 버퍼에 모아 약 150ms 스로틀로 마크다운을 다시 그린다.
+          const live = { text: '', lastRenderAt: 0, timer: null };
+          const renderLive = () => {
+            live.timer = null;
+            live.lastRenderAt = Date.now();
+            renderReportStreamPreview(document.getElementById('reportContent'), live.text);
+          };
+          const onStreamDelta = (chunk) => {
+            live.text += chunk;
+            hideReportStartPanel();
+            const contentEl = document.getElementById('reportContent');
+            if (contentEl) contentEl.classList.remove('hidden');
+            const wait = REPORT_STREAM_RENDER_THROTTLE_MS - (Date.now() - live.lastRenderAt);
+            if (wait <= 0) renderLive();
+            else if (!live.timer && typeof setTimeout === 'function') live.timer = setTimeout(renderLive, wait);
+          };
+          try {
+            data = await readReportSseStream(res, {
+              onStatus: (phase) => {
+                if (phase !== 'thinking') return;
+                const step2 = document.getElementById('reportProgressStep2');
+                if (step2) step2.textContent = '2단계: AI 분석·구성 중…';
+              },
+              onDelta: onStreamDelta,
+            });
+          } finally {
+            if (live.timer && typeof clearTimeout === 'function') clearTimeout(live.timer);
+            live.timer = null;
+          }
+        } else {
+          try { data = await res.json(); } catch (e) { data = null; }
+        }
         if (!res.ok) {
           const msg = (data && data.error) ? String(data.error) : `보고서 생성에 실패했습니다. (HTTP ${res.status})`;
           throw new Error(msg);
