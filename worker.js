@@ -1,4 +1,4 @@
-const CLAUDE_FETCH_TIMEOUT_MS = 30000; // /read-phone, /read-text (Haiku/Sonnet 호출당 30초)
+const CLAUDE_FETCH_TIMEOUT_MS = 30000; // /read-phone, /read-text, /read-number (Haiku/Sonnet 호출당 30초)
 const EXTRACT_TEMPLATE_FETCH_TIMEOUT_MS = 45000; // /extract-template (다중 페이지 이미지 분석 45초)
 
 // ---- 계정·프로젝트·R2 상수 ----
@@ -1304,6 +1304,113 @@ export default {
         }, 200);
       } catch (err) {
         return jsonResponse(aiErrorBody(500, "read-text", err), 500);
+      }
+    }
+
+    // 나이·숫자 2단계 판독 엔드포인트 (1차 Haiku 5.5 -> 불확실 시 2차 Sonnet 5.6)
+    if (pathname === "/read-number") {
+      if (!env.ANTHROPIC_API_KEY) {
+        return jsonResponse({ error: "Worker에 ANTHROPIC_API_KEY 시크릿이 설정되어 있지 않습니다." }, 503);
+      }
+
+      try {
+        const reqData = await request.json();
+        const resolved = await resolveAiImage(env, reqData, aiUser);
+        if (!resolved.image) {
+          return jsonResponse({ error: resolved.error || "이미지 데이터가 필요합니다." }, resolved.status || 400);
+        }
+        const img = resolved.image;
+        const qType = reqData && reqData.type === "age" ? "age" : "number";
+        const titleLine = reqData.title ? `\n문항: ${String(reqData.title).slice(0, 200)}` : "";
+        const hintLine = reqData.hint ? `\n추가 힌트: ${String(reqData.hint).slice(0, 200)}` : "";
+        const typeLabel = qType === "age" ? "나이(0~99 정수)" : "숫자(0~99 정수)";
+        const numberPrompt = `설문지 페이지 이미지입니다. 지정한 문항의 손글씨 숫자 칸에 응답자가 적은 정수를 정확히 읽어 JSON 객체 하나만 출력하세요.${titleLine}${hintLine}
+
+출력 형식(JSON 외 설명·마크다운 금지):
+{"value":"숫자 또는 미작성 또는 판독불가","confidence":90}
+
+규칙:
+- 대상 문항(${typeLabel})의 손글씨 숫자만 읽으세요. 다른 문항·인쇄된 안내 문구는 무시하세요.
+- 아무것도 적혀 있지 않으면 {"value":"미작성","confidence":98}
+- 숫자가 두 칸에 나뉘어 있으면 이어 붙여 하나의 정수로 쓰세요(예: 십의 자리 2, 일의 자리 3 → "23").
+- 숫자가 아닌 글자·단위(세, 명 등)는 빼고 숫자만 쓰세요.
+- 정말 알아볼 수 없으면 {"value":"판독불가","confidence":30}
+- 확실하지 않으면 confidence를 낮추세요(예: 60).`;
+
+        const normalizeNumberResult = (parsed) => {
+          let raw = String((parsed && parsed.value) ?? "").trim();
+          raw = raw.replace(/[\s,]/g, "").replace(/(세|명|만원|원|개)$/, "");
+          let value;
+          if (raw === "미작성" || raw === "판독불가") {
+            value = raw;
+          } else if (/^\d{1,4}$/.test(raw)) {
+            value = String(parseInt(raw, 10));
+          } else {
+            value = "판독불가";
+          }
+          return {
+            value,
+            confidence: Number(parsed && parsed.confidence != null ? parsed.confidence : 0),
+          };
+        };
+
+        let result = null;
+        let usedModel = "claude-haiku-5-5";
+        let escalated = false;
+        let needEscalate = false;
+        let usedUsage = null;
+
+        try {
+          const haikuRes = await callClaudeJson({
+            model: "claude-haiku-5-5",
+            maxTokens: 256,
+            img,
+            prompt: numberPrompt,
+          });
+          result = normalizeNumberResult(haikuRes.parsed);
+          usedModel = haikuRes.model;
+          usedUsage = haikuRes.usage || null;
+          needEscalate =
+            result.value === "판독불가" ||
+            result.value.includes("?") ||
+            result.confidence < 85 ||
+            (qType === "age" && (/^\d$/.test(result.value) || result.value === "미작성"));
+        } catch (haikuErr) {
+          if (haikuErr.status && haikuErr.status < 500) {
+            return jsonResponse(aiErrorBody(haikuErr.status, "read-number", haikuErr), haikuErr.status);
+          }
+          needEscalate = true;
+        }
+
+        if (needEscalate) {
+          try {
+            const sonnetRes = await callClaudeJson({
+              model: "claude-sonnet-5-6",
+              maxTokens: 256,
+              img,
+              prompt: numberPrompt,
+            });
+            result = normalizeNumberResult(sonnetRes.parsed);
+            usedModel = sonnetRes.model;
+            usedUsage = sonnetRes.usage || null;
+            escalated = true;
+          } catch (sonnetErr) {
+            if (!result) {
+              return jsonResponse(aiErrorBody(sonnetErr.status || 500, "read-number", sonnetErr), sonnetErr.status || 500);
+            }
+          }
+        }
+
+        return jsonResponse({
+          ok: true,
+          value: result.value,
+          confidence: result.confidence,
+          model: usedModel,
+          escalated,
+          usage: usedUsage,
+        }, 200);
+      } catch (err) {
+        return jsonResponse(aiErrorBody(500, "read-number", err), 500);
       }
     }
 
