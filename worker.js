@@ -1,4 +1,5 @@
 const CLAUDE_FETCH_TIMEOUT_MS = 30000; // /read-phone, /read-text, /read-number (Haiku/Sonnet 호출당 30초)
+const TYPESAFE_FETCH_TIMEOUT_MS = 30000; // Jev(TypeSafe) 프록시 호출 타임아웃 30초 (무한 대기 방지)
 const EXTRACT_TEMPLATE_FETCH_TIMEOUT_MS = 45000; // /extract-template (다중 페이지 이미지 분석 45초)
 const GENERATE_REPORT_FETCH_TIMEOUT_MS = 120000; // /generate-report (2단계 AI 분석 보고서 작성 120초 · 출력 상한 16,384 토큰)
 const GENERATE_REPORT_MAX_BODY_CHARS = 400 * 1024; // /generate-report 요청 본문 상한 400KB
@@ -3194,7 +3195,7 @@ export default {
         }
       }
 
-      const apiResponse = await fetch("https://api.typesafe.ai/v1/systemone", {
+      const apiResponse = await fetchWithTimeout("https://api.typesafe.ai/v1/systemone", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -3202,7 +3203,7 @@ export default {
           "TypeSafe-Danger-Zone-Images": "true",
         },
         body,
-      });
+      }, TYPESAFE_FETCH_TIMEOUT_MS);
 
       const responseBody = await apiResponse.text();
       // TypeSafe(Jev) 호출도 관리자 예상 잔액·계정별 사용량에 기록한다(베스트 에포트, 실패해도 응답은 그대로 반환).
@@ -3223,7 +3224,8 @@ export default {
         },
       });
     } catch (err) {
-      return jsonResponse(aiErrorBody(500, "typesafe-proxy", err), 500);
+      const status = err && err.isTimeout ? 504 : 500;
+      return jsonResponse(aiErrorBody(status, "typesafe-proxy", err), status);
     }
   },
 };

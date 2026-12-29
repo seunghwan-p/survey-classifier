@@ -11,7 +11,7 @@
   <!-- Lucide Icons -->
   <script src="https://unpkg.com/lucide@1.96.0/dist/umd/lucide.min.js" integrity="sha384-pCpzBAhbUvzob+JhWwO2IDuVvjbxosYZPe/7lSsOKZkaFA1ZrCfu4oSgZrj69AXt" crossorigin="anonymous"></script>
   <!-- SheetJS for Excel (.xlsx) Export -->
-  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" integrity="sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw" crossorigin="anonymous"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" integrity="sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT" crossorigin="anonymous"></script>
   <!-- PDF.js for Bulk Multi-page PDF Splitting -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" integrity="sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e" crossorigin="anonymous"></script>
   <script>
@@ -3857,8 +3857,9 @@
     async function runHaikuCrossCheck() {
       if (haikuCrossCheckRunning) return;
       // 응답자별·페이지별로 검수 필요 문항을 모아 페이지당 1회만 호출한다.
-      // - 한 페이지에 유형이 섞인 검수 필요 문항이 2개 이상이면 사진 1장 + 1회 통합 호출(/verify-page)로 판독한다.
-      // - 객관식만 있는 페이지는 기존 /verify-choices를 그대로 쓴다.
+      // - 검수 문항이 2개 이상이고 text(noul)/phone이 섞인 페이지는 사진 1장 + 1회 통합 호출(/verify-page)로 판독한다.
+      // - number/age는 /verify-page로 보내지 않는다(실측: 숫자 혼합 페이지에서 Sonnet 승격으로 비용 6.17배·오독 발생).
+      //   대신 기존 /read-number로 문항별 교차검증하고, 객관식만 있는 페이지는 기존 /verify-choices를 그대로 쓴다.
       const targets = [];
       (state.results || []).forEach(r => {
         const byPage = new Map();
@@ -3876,13 +3877,20 @@
         byPage.forEach(t => {
           const flagged = t.flagged || [];
           const choiceQs = flagged.filter(q => q.type === 'choice');
-          const hasNonChoice = flagged.some(q => q.type !== 'choice');
-          if (hasNonChoice && flagged.length >= 2) {
-            targets.push({ result: t.result, page: t.page, file: t.file, questions: flagged, mode: 'verify-page' });
+          const hasTextOrPhone = flagged.some(q => q.type === 'noul' || q.type === 'phone');
+          const numberQs = flagged.filter(q => q.type === 'age' || q.type === 'number');
+          if (hasTextOrPhone && flagged.length >= 2) {
+            // number/age는 통합 호출에서 빼고(=기존 /read-number 경로) 나머지만 /verify-page로 보낸다.
+            const pageQs = flagged.filter(q => q.type !== 'age' && q.type !== 'number');
+            targets.push({ result: t.result, page: t.page, file: t.file, questions: pageQs, mode: 'verify-page' });
           } else if (choiceQs.length > 0) {
             targets.push({ result: t.result, page: t.page, file: t.file, questions: choiceQs, mode: 'verify-choices' });
           }
-          // 비객관식 문항 하나만 검수 필요한 페이지는 기존 개별 재판독 흐름에 맡긴다.
+          // number/age는 문항별 기존 /read-number로 교차검증한다.
+          numberQs.forEach(q => {
+            targets.push({ result: t.result, page: t.page, file: t.file, questions: [q], mode: 'read-number' });
+          });
+          // text/phone 문항 하나만 검수 필요한 페이지는 기존 개별 재판독 흐름에 맡긴다.
         });
       });
 
@@ -3921,7 +3929,7 @@
       let touchedOpenReview = false;
 
       try {
-        // 동시 4개 병렬 워커 풀: 페이지별 /verify-choices 호출을 최대 4개까지 동시에 진행한다.
+        // 동시 4개 병렬 워커 풀: 페이지별 검증 호출을 최대 4개까지 동시에 진행한다.
         const HAIKU_CONCURRENCY = 4;
         let nextIdx = 0;
         let doneCount = 0;
@@ -3933,9 +3941,31 @@
             const t = targets[idx];
             const r = t.result;
             try {
-              const resp = t.mode === 'verify-page'
-                ? await callClaudeVerifyPage(t.file, t.questions)
-                : await callClaudeVerifyChoices(t.file, t.questions);
+              let resp = null;
+              if (t.mode === 'verify-page') {
+                resp = await callClaudeVerifyPage(t.file, t.questions);
+              } else if (t.mode === 'read-number') {
+                // /read-number는 문항 1개씩 응답하므로 verify-choices와 같은 answers 맵 형태로 맞춘다.
+                const q = t.questions[0];
+                const rn = await callClaudeReadNumber(t.file, q.title || '', q.hint || '', q.type);
+                if (rn) {
+                  resp = {
+                    ok: true,
+                    model: rn.model,
+                    usage: rn.usage || null,
+                    answers: {
+                      [q.id]: {
+                        value: rn.value,
+                        confidence: Math.round((Number(rn.confidence) || 0) * 100),
+                        model: rn.model,
+                        escalated: Boolean(rn.escalated),
+                      },
+                    },
+                  };
+                }
+              } else {
+                resp = await callClaudeVerifyChoices(t.file, t.questions);
+              }
               if (!resp || !resp.answers) {
                 summary.failedPages++;
                 continue;
@@ -7044,6 +7074,8 @@
       if (errorBox) errorBox.classList.add('hidden');
       if (content) content.innerHTML = '';
       if (metaEl) { metaEl.classList.add('hidden'); metaEl.textContent = ''; }
+      const truncBanner = document.getElementById('reportTruncatedBanner');
+      if (truncBanner) truncBanner.classList.add('hidden');
       setReportModalProgress(0);
       syncReportModelSelect();
       syncReportStartPanel();
@@ -7764,6 +7796,8 @@
         showToast('보고서를 생성할 결과가 없습니다. 먼저 설문을 분류해 주세요.', 'warning');
         return;
       }
+      // 다시 생성: 유료 API를 바로 호출하지 않고 시작 패널을 연다.
+      // 저장된 보고서 목록(savedReports)과 드롭다운은 그대로 두고, 사용자가 고른 모델·보고서 유형(경영진용 | 연구용)을 복원한다.
       reportState.markdown = '';
       reportState.savedReportId = '';
       reportState.savedFromD1 = false;
@@ -7772,11 +7806,10 @@
       reportState.followupTurns = [];
       reportState.followupRunning = false;
       reportState.truncated = false;
-      hideReportStartPanel();
       updateReportSavedBadge();
       renderReportFollowupThread();
       updateReportFollowupUI();
-      runReportGeneration();
+      showReportStartPanel();
     }
 
     // 브라우저가 진행 표시(1단계 스피너 / 2단계 스피너)를 실제로 그릴 수 있게 한 프레임 양보한다.
