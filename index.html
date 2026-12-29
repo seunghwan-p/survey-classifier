@@ -1332,6 +1332,15 @@
         };
 
         let bodyHtml = '';
+        let choiceLabelsHtml = '';
+        if (isExpanded && q.type === 'choice' && q.optionLabels && typeof q.optionLabels === 'object' && !Array.isArray(q.optionLabels)) {
+          const chips = (Array.isArray(q.options) ? q.options : [])
+            .filter(o => Object.prototype.hasOwnProperty.call(q.optionLabels, String(o)) && String(q.optionLabels[String(o)] || '').trim())
+            .map(o => '<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-600"><span class="font-mono font-semibold text-slate-500">' + escapeHtml(String(o)) + '</span><span class="text-slate-400">=</span>' + escapeHtml(String(q.optionLabels[String(o)]).trim()) + '</span>');
+          if (chips.length) {
+            choiceLabelsHtml = '<div class="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500"><span class="font-semibold text-slate-600">보기 라벨(보고서용):</span>' + chips.join('') + '</div>';
+          }
+        }
         if (isExpanded) {
           let configHtml = '';
           if (q.type === 'choice') {
@@ -1364,6 +1373,7 @@
                   <label class="block text-[11px] font-semibold text-slate-500 mb-1">판별 힌트 (선택 · 오탐 방지 가이드)</label>
                   <input type="text" value="${escapeHtml(q.hint || '')}" oninput="updateQuestionField(${idx}, 'hint', this.value)" placeholder="예: 빈칸·밑줄만 있으면 무조건 미체크 / 보기 옆 번호 무시" class="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-xl bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600" />
                 </div>
+                ${choiceLabelsHtml}
               </div>
             `;
           } else if (q.type === 'age' || q.type === 'number') {
@@ -1558,8 +1568,64 @@
 
     function fillChoiceRange(idx, start, end) {
       state.questions[idx].options = Array.from({ length: end - start + 1 }, (_, i) => String(start + i));
+      if (typeof pruneQuestionOptionLabels === 'function') pruneQuestionOptionLabels(state.questions[idx]);
       renderQuestions();
       showToast(`문항 ${state.questions[idx].id}에 ${start}~${end} 보기를 채웠습니다.`, 'success');
+    }
+
+    // ---- 내부 보기 라벨 매핑(optionLabels) ----
+    // Jev에는 짧은 숫자 코드("1","2")만 보내고, 페이지에 인쇄된 실제 보기 라벨은
+    // 템플릿 JSON 내부 optionLabels {"1":"남성",...}에 보관해 AI 보고서에만 쓴다.
+    const OPTION_LABEL_MAX_CHARS = 60;
+
+    function normalizeOptionLabels(rawLabels, options) {
+      const out = {};
+      if (!rawLabels || typeof rawLabels !== 'object' || Array.isArray(rawLabels)) return out;
+      const opts = Array.isArray(options) ? options.map(o => String(o)) : [];
+      const optSet = new Set(opts);
+      Object.keys(rawLabels).forEach(key => {
+        const k = String(key);
+        if (!optSet.has(k)) return;
+        const raw = rawLabels[key];
+        if (typeof raw !== 'string' && typeof raw !== 'number') return;
+        let label = String(raw).replace(/\s+/g, ' ').trim();
+        if (!label) return;
+        if (label.length > OPTION_LABEL_MAX_CHARS) label = label.slice(0, OPTION_LABEL_MAX_CHARS).trim();
+        if (!label) return;
+        out[k] = label;
+      });
+      return out;
+    }
+
+    function normalizeQuestionRecord(q) {
+      if (!q || typeof q !== 'object') return q;
+      const out = { ...q };
+      if (out.allowBlank !== undefined) out.allowBlank = Boolean(out.allowBlank);
+      const labels = normalizeOptionLabels(out.optionLabels, out.options);
+      if (Object.keys(labels).length) out.optionLabels = labels;
+      else delete out.optionLabels;
+      return out;
+    }
+
+    function normalizeQuestionsForState(list) {
+      return (Array.isArray(list) ? list : []).map(normalizeQuestionRecord);
+    }
+
+    // 옵션 목록이 바뀌었을 때 남아 있는 코드의 라벨만 유지한다.
+    function pruneQuestionOptionLabels(q) {
+      if (!q || typeof q !== 'object') return;
+      const clean = normalizeOptionLabels(q.optionLabels, q.options);
+      if (Object.keys(clean).length) q.optionLabels = clean;
+      else delete q.optionLabels;
+    }
+
+    // 화면 표시용: 보기 코드에 라벨이 있으면 "1 (남성)"처럼 보여 준다.
+    function formatQuestionOptionLabel(q, opt) {
+      const key = opt === null || opt === undefined ? '' : String(opt);
+      const labels = q && q.optionLabels && typeof q.optionLabels === 'object' && !Array.isArray(q.optionLabels) ? q.optionLabels : null;
+      const label = labels && Object.prototype.hasOwnProperty.call(labels, key) ? String(labels[key]).trim() : '';
+      if (!label || label === key) return key;
+      return `${key} (${label})`;
     }
 
     // ---- Template Save & Load (JSON) ----
@@ -1574,7 +1640,9 @@
           subjThreshold: state.settings.subjThreshold,
           choiceThreshold: state.settings.choiceThreshold,
         },
-        questions: state.questions.map(q => (q && typeof q === 'object' && q.allowBlank !== undefined ? { ...q, allowBlank: Boolean(q.allowBlank) } : q)),
+        questions: state.questions.map(q => (typeof normalizeQuestionRecord === 'function'
+          ? normalizeQuestionRecord(q)
+          : (q && typeof q === 'object' && q.allowBlank !== undefined ? { ...q, allowBlank: Boolean(q.allowBlank) } : q))),
         skipRules: state.skipRules || [],
       };
       const blob = new Blob([JSON.stringify(template, null, 2)], { type: 'application/json' });
@@ -1694,13 +1762,18 @@
           const qid = `p${pr.page}_${i + 1}`;
           seenIds.add(qid);
           pageIdMap.set(origId, qid);
+          const options = Array.isArray(q.options) ? q.options.map(String) : [];
+          const optionLabels = (type === 'choice' && typeof normalizeOptionLabels === 'function')
+            ? normalizeOptionLabels(q.optionLabels, options)
+            : {};
           mergedQuestions.push({
             id: qid,
             title,
             page: pr.page,
             type,
-            options: Array.isArray(q.options) ? q.options.map(String) : [],
+            options,
             multiSelect: Boolean(q.multiSelect),
+            ...(Object.keys(optionLabels).length ? { optionLabels } : {}),
             ...(q.prompt ? { prompt: String(q.prompt) } : {}),
             ...(q.hint ? { hint: String(q.hint) } : {}),
             ...(q.allowBlank !== undefined ? { allowBlank: Boolean(q.allowBlank) } : {}),
@@ -1788,7 +1861,9 @@
             if (typeof data.settings.subjThreshold === 'number') state.settings.subjThreshold = data.settings.subjThreshold;
             if (typeof data.settings.choiceThreshold === 'number') state.settings.choiceThreshold = data.settings.choiceThreshold;
           }
-          state.questions = data.questions.map(q => (q && typeof q === 'object' && q.allowBlank !== undefined ? { ...q, allowBlank: Boolean(q.allowBlank) } : q));
+          state.questions = typeof normalizeQuestionsForState === 'function'
+            ? normalizeQuestionsForState(data.questions)
+            : data.questions.map(q => (q && typeof q === 'object' && q.allowBlank !== undefined ? { ...q, allowBlank: Boolean(q.allowBlank) } : q));
           state.skipRules = normalizeSkipRules(data.skipRules);
           syncTotalPagesUI();
           renderQuestions();
@@ -1810,6 +1885,7 @@
       if (field === 'options') {
         const opts = expandOptionRanges(value);
         state.questions[idx].options = opts.length ? opts : ['보기1', '보기2'];
+        if (typeof pruneQuestionOptionLabels === 'function') pruneQuestionOptionLabels(state.questions[idx]);
         renderQuestions();
         saveMetaToLocal();
         return;
@@ -1825,6 +1901,9 @@
     function updateQuestionType(idx, newType) {
       const q = state.questions[idx];
       q.type = newType;
+      if (newType !== 'choice') {
+        delete q.optionLabels;
+      }
       if (newType === 'choice' && (!q.options || !q.options.length)) {
         q.options = ['예', '아니오'];
       }
@@ -5144,6 +5223,12 @@
         };
         if (q.prompt) item.prompt = String(q.prompt);
         if (q.hint) item.hint = String(q.hint);
+        if (q.optionLabels && typeof q.optionLabels === 'object' && !Array.isArray(q.optionLabels)) {
+          const cleanLabels = typeof normalizeOptionLabels === 'function'
+            ? normalizeOptionLabels(q.optionLabels, q.options)
+            : Object.assign({}, q.optionLabels);
+          if (Object.keys(cleanLabels).length) item.optionLabels = cleanLabels;
+        }
         return item;
       });
 
@@ -5312,6 +5397,33 @@
 
     function reportParseOptions(q) {
       return Array.isArray(q && q.options) ? q.options.map(o => (o === null || o === undefined ? '' : String(o))) : [];
+    }
+
+    // 내부 보기 라벨 매핑(optionLabels)에서 options에 실제로 있는 키만 꺼낸다(없으면 null).
+    function reportOptionLabels(q) {
+      const raw = q && q.optionLabels && typeof q.optionLabels === 'object' && !Array.isArray(q.optionLabels) ? q.optionLabels : null;
+      if (!raw) return null;
+      const out = {};
+      reportParseOptions(q).forEach(opt => {
+        const key = String(opt);
+        if (!Object.prototype.hasOwnProperty.call(raw, key)) return;
+        const v = raw[key];
+        if (typeof v !== 'string' && typeof v !== 'number') return;
+        const label = String(v).trim();
+        if (label) out[key] = label;
+      });
+      return Object.keys(out).length ? out : null;
+    }
+
+    // 보기 코드에 내부 라벨이 있으면 "1 (남성)"처럼 사람이 읽는 형태로 만든다.
+    // optionLabels가 없거나 코드와 같은 라벨이면 기존처럼 String(opt) 그대로 반환한다.
+    function formatOptionWithLabel(q, opt) {
+      const key = opt === null || opt === undefined ? '' : String(opt);
+      const labels = reportOptionLabels(q);
+      if (!labels || !Object.prototype.hasOwnProperty.call(labels, key)) return key;
+      const label = labels[key];
+      if (!label || label === key) return key;
+      return `${key} (${label})`;
     }
 
     function reportQuestionKind(q) {
@@ -5763,16 +5875,11 @@
       if (smallSample) {
         caveats.push(`응답자 수 n=${n}명으로 30명 미만 소표본입니다. 표본오차(${moe || '-'})가 크므로 비율·평균 차이를 일반화하거나 인과로 해석하지 말고 경향성 수준으로만 다뤄야 합니다.`);
       }
-      if (Number(m.reviewCount) > 0) {
-        caveats.push(`검수 필요 ${m.reviewCount}건의 응답은 검수 전 판독값을 포함하므로 확정 수치가 아닐 수 있습니다.`);
-      }
       if (missingCells > 0) {
         caveats.push(`일부 문항에 무응답·해당없음·판독불가가 있어(총 ${missingCells}건) 문항별 비율은 유효 응답자 수(n) 기준으로 계산했습니다.`);
       }
       return {
         totalRespondents: n,
-        completedCount: Number(m.completedCount) || 0,
-        reviewCount: Number(m.reviewCount) || 0,
         questionCount: qCount,
         marginOfError: moe,
         marginOfErrorNote: REPORT_MARGIN_OF_ERROR_NOTE,
@@ -5874,6 +5981,8 @@
         missing: total,
       };
       if (q.page !== undefined && q.page !== null) summary.page = q.page;
+      const optionLabels = reportOptionLabels(q);
+      if (optionLabels) summary.optionLabels = optionLabels;
       let textCount = 0;
 
       if (kind === 'choice' || kind === 'multiSelect') {
@@ -5892,7 +6001,7 @@
             if (!validTokens.length) addExcluded(tokens[0] || '무응답');
           }
         });
-        let optionRows = tally.rows.map(row => ({ option: row.option, count: row.count, pct: row.pct }));
+        let optionRows = tally.rows.map(row => ({ option: formatOptionWithLabel(q, row.option), count: row.count, pct: row.pct }));
         if (tally.isMulti) {
           summary.multiSelect = true;
           summary.denominatorNote = '복수선택: 이 문항에 1개 이상 유효 선택한 응답자 수 기준(합계 100% 초과 가능)';
@@ -6053,11 +6162,12 @@
 
       const hasTop = overall.topOption !== null && overall.topOption !== undefined;
       const groups = [];
+      const groupSamples = [];
       subgroupOrder.forEach(label => {
         const sub = buckets[label];
         const stats = reportOutcomeStats(o, sub);
         if (!stats || !stats.n) return;
-        const row = { subgroup: label, n: stats.n };
+        const row = { subgroup: formatOptionWithLabel(g, label), n: stats.n };
         if (stats.n !== sub.length) row.subgroupTotal = sub.length;
         if (stats.mean !== null && stats.mean !== undefined) row.mean = reportRound(stats.mean, 2);
         if (hasTop) {
@@ -6071,10 +6181,11 @@
               .filter(optRow => optRow.count > 0)
               .sort((a, b) => b.count - a.count)
               .slice(0, REPORT_DIST_TOP_N)
-              .map(optRow => ({ option: optRow.option, count: optRow.count, pct: optRow.pct }));
+              .map(optRow => ({ option: formatOptionWithLabel(o, optRow.option), count: optRow.count, pct: optRow.pct }));
           }
         }
         groups.push(row);
+        groupSamples.push(sub);
       });
       if (!groups.length) return null;
 
@@ -6092,8 +6203,8 @@
         else testStats = { test: 'none', statistic: null, pValue: null, significant: false, caveat: '비교할 부분집단이 2개 미만이어서 유의성 검정을 계산할 수 없습니다.' };
       } else if (oKind === 'choice' || oKind === 'multiSelect') {
         const optNames = (overall.options || []).map(r => r.option);
-        const matrix = groups.map(row => {
-          const tally = reportChoiceTally(o, buckets[row.subgroup]);
+        const matrix = groupSamples.map(sub => {
+          const tally = reportChoiceTally(o, sub);
           let total = 0;
           const counts = optNames.map(opt => {
             const found = tally.rows.find(r => r.option === opt);
@@ -6124,7 +6235,7 @@
       };
       if (overall.mean !== null && overall.mean !== undefined) pair.outcomeOverall.mean = reportRound(overall.mean, 2);
       if (hasTop) {
-        pair.outcomeOverall.topOption = overall.topOption;
+        pair.outcomeOverall.topOption = formatOptionWithLabel(o, overall.topOption);
         pair.outcomeOverall.topPct = overall.topPct;
         pair.distTopN = REPORT_DIST_TOP_N;
       }
@@ -6199,12 +6310,12 @@
         }
       } catch (e) {}
 
+      // 보고서 생성에서는 모든 응답을 검수가 끝난 최종 데이터로 간주한다.
+      // 상태(완료/검수 필요)나 검수 관련 수치·한계 문구는 보고서 입력에 넣지 않는다.
       const meta = {
         projectName,
         generatedAt,
         totalRespondents: results.length,
-        completedCount: results.filter(r => r.status === '완료').length,
-        reviewCount: results.filter(r => r.status === '검수 필요').length,
         questionCount: questions.length,
       };
 
@@ -7430,7 +7541,11 @@
       if (!snap || typeof snap !== 'object') return 0;
       if (typeof snap.totalPages === 'number') state.totalPages = snap.totalPages;
       if (snap.groupingMode === 'filename' || snap.groupingMode === 'fixed') state.groupingMode = snap.groupingMode;
-      if (Array.isArray(snap.questions) && snap.questions.length) state.questions = snap.questions.map(q => (q && typeof q === 'object' && q.allowBlank !== undefined ? { ...q, allowBlank: Boolean(q.allowBlank) } : q));
+      if (Array.isArray(snap.questions) && snap.questions.length) {
+        state.questions = typeof normalizeQuestionsForState === 'function'
+          ? normalizeQuestionsForState(snap.questions)
+          : snap.questions.map(q => (q && typeof q === 'object' && q.allowBlank !== undefined ? { ...q, allowBlank: Boolean(q.allowBlank) } : q));
+      }
       if (Array.isArray(snap.skipRules)) state.skipRules = normalizeSkipRules(snap.skipRules);
       if (snap.settings && typeof snap.settings === 'object') {
         const safeSettings = Object.assign({}, snap.settings);
@@ -8235,7 +8350,9 @@
         if (srvTotalPages !== null && srvTotalPages >= 1 && srvTotalPages <= 40) state.totalPages = srvTotalPages;
         if (srvGroupingMode) state.groupingMode = srvGroupingMode;
         if (Array.isArray(p.questions) && p.questions.length) {
-          state.questions = p.questions.map(q => (q && typeof q === 'object' && q.allowBlank !== undefined ? { ...q, allowBlank: Boolean(q.allowBlank) } : q));
+          state.questions = typeof normalizeQuestionsForState === 'function'
+            ? normalizeQuestionsForState(p.questions)
+            : p.questions.map(q => (q && typeof q === 'object' && q.allowBlank !== undefined ? { ...q, allowBlank: Boolean(q.allowBlank) } : q));
         }
         state.skipRules = normalizeSkipRules(Array.isArray(p.skipRules) ? p.skipRules : []);
         state.results = Array.isArray(p.results) ? p.results : [];

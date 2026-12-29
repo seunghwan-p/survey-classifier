@@ -2,6 +2,7 @@ const CLAUDE_FETCH_TIMEOUT_MS = 30000; // /read-phone, /read-text, /read-number 
 const EXTRACT_TEMPLATE_FETCH_TIMEOUT_MS = 45000; // /extract-template (다중 페이지 이미지 분석 45초)
 const GENERATE_REPORT_FETCH_TIMEOUT_MS = 90000; // /generate-report (2단계 AI 분석 보고서 작성 90초)
 const GENERATE_REPORT_MAX_BODY_CHARS = 400 * 1024; // /generate-report 요청 본문 상한 400KB
+const OPTION_LABEL_MAX_CHARS = 60; // 템플릿 내부 보기 라벨(optionLabels) 최대 길이
 
 // ---- 계정·프로젝트·R2 상수 ----
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 세션 30일
@@ -67,6 +68,27 @@ function logAiError(label, err) {
 function aiErrorBody(status, label, err) {
   logAiError(label, err);
   return { error: `AI 처리 중 오류가 발생했습니다. (HTTP ${status})` };
+}
+
+// AI가 만든 내부 보기 라벨 매핑(optionLabels)을 정리한다.
+// options에 실제로 있는 키만 남기고 공백 정리·trim·빈 값 제거·60자 상한을 적용한다.
+function sanitizeOptionLabels(rawLabels, options) {
+  const out = {};
+  if (!rawLabels || typeof rawLabels !== "object" || Array.isArray(rawLabels)) return out;
+  const opts = Array.isArray(options) ? options.map((o) => String(o)) : [];
+  const optSet = new Set(opts);
+  for (const key of Object.keys(rawLabels)) {
+    const k = String(key);
+    if (!optSet.has(k)) continue;
+    const raw = rawLabels[key];
+    if (typeof raw !== "string" && typeof raw !== "number") continue;
+    let label = String(raw).replace(/\s+/g, " ").trim();
+    if (!label) continue;
+    if (label.length > OPTION_LABEL_MAX_CHARS) label = label.slice(0, OPTION_LABEL_MAX_CHARS).trim();
+    if (!label) continue;
+    out[k] = label;
+  }
+  return out;
 }
 
 function bytesToHex(bytes) {
@@ -1466,7 +1488,8 @@ export default {
       "title": "1. 성별",
       "page": 1,
       "type": "choice",
-      "options": ["남성", "여성"],
+      "options": ["1", "2"],
+      "optionLabels": { "1": "남성", "2": "여성" },
       "multiSelect": false,
       "hint": "",
       "allowBlank": false
@@ -1493,7 +1516,7 @@ export default {
 5. 010 휴대전화 번호 손글씨 칸은 type="phone", options=[], hint="휴대전화 번호 칸의 손글씨 번호(010이 생략되고 8자리만 적혀 있어도 010-XXXX-YYYY)를 읽으세요."로 만드세요.
 6. 건의사항·개선사항 등 자유 서술 주관식 칸은 type="noul", prompt="... 칸에 손글씨가 적혀 있습니까?" 포함.
 7. 인원수·지출금액처럼 두 자리 이하 손글씨 숫자를 적는 입력 칸은 "기입함/미기입" choice로 만들지 말고 type="number", options=[]로 만드세요. 금액이 "( )만 ( )천원"처럼 여러 단위 칸으로 나뉘어 있으면 각 단위 칸마다 별도 문항(예: "13. 교통비 (만원)", "13. 교통비 (천원)")으로 생성하고, hint에 읽어야 할 행·칸 위치와 빈칸/0 처리 기준(예: "교통비 행의 ( )만 칸 숫자만 읽고, 0이 적혀 있으면 0, 칸이 비어 있거나 가로선만 있으면 미작성으로 판단하세요.")을 넣어 주세요.
-8. 객관식(type="choice") options 규칙: 각 보기 앞에 번호(1, 2, ①, ②, 1점, 2점 등)가 붙어 있으면 긴 한글 설명을 쓰지 말고 숫자 문자열만(["1", "2", "3", ...]) 출력하세요(예: ①~⑤ 척도 -> ["1", "2", "3", "4", "5"], 1점~10점 -> ["1", "2", ..., "10"], 19개 지역 -> ["1", ..., "19"]). 번호가 아예 없는 체크박스(예: [ ] 남성 [ ] 여성, [ ] 동의함 [ ] 동의하지 않음)만 짧은 한글 보기명을 그대로 출력하고, 보기 안에 쉼표(,)가 있으면 가운뎃점(·)으로 치환하세요. 번호만 출력한 문항은 hint에 "인쇄된 보기 번호·글자 위에 겹쳐 그린 작은 체크(✓·V)·동그라미·빗금 등 모든 표시를 포함해 해당 번호를 선택하세요."를 넣어 주세요.
+8. 객관식(type="choice") options 규칙: 각 보기 앞에 번호(1, 2, ①, ②, 1점, 2점 등)가 붙어 있으면 긴 한글 설명을 쓰지 말고 숫자 문자열만(["1", "2", "3", ...]) 출력하세요(예: ①~⑤ 척도 -> ["1", "2", "3", "4", "5"], 1점~10점 -> ["1", "2", ..., "10"], 19개 지역 -> ["1", ..., "19"]). 번호가 아예 없는 체크박스(예: [ ] 남성 [ ] 여성, [ ] 동의함 [ ] 동의하지 않음)만 짧은 한글 보기명을 그대로 출력하고, 보기 안에 쉼표(,)가 있으면 가운뎃점(·)으로 치환하세요. 번호만 출력한 문항은 hint에 "인쇄된 보기 번호·글자 위에 겹쳐 그린 작은 체크(✓·V)·동그라미·빗금 등 모든 표시를 포함해 해당 번호를 선택하세요."를 넣어 주세요. 또한 숫자 코드로 options를 출력할 때는 페이지에 인쇄된 실제 보기 텍스트를 같은 키의 "optionLabels" 객체로 함께 추출하세요(예: "options": ["1", "2"], "optionLabels": {"1": "남성", "2": "여성"}; 5점 척도면 {"1": "매우 불만족", "2": "불만족", "3": "보통", "4": "만족", "5": "매우 만족"}). options가 이미 실제 보기 텍스트인 문항과 type이 choice가 아닌 문항은 optionLabels를 넣지 마세요. 페이지에 보기 텍스트가 보이지 않거나 읽을 수 없으면 추측하지 말고 넣지 마세요. optionLabels의 키는 반드시 options 값과 정확히 일치시켜야 하며, 각 라벨은 인쇄된 보기 텍스트를 60자 이내로 그대로 옮기세요.
 9. 문항 id 네이밍 규칙: id는 반드시 "p{페이지}_{페이지내순번}" 형식으로 만드세요(1부터 시작). 예: 2페이지의 첫 문항은 "p2_1", 두 번째는 "p2_2". 페이지마다 순번은 1부터 다시 시작합니다.
 10. 분기(건너뛰기) 규칙: 이 페이지에 "① 있다 → 3-2로 이동, ② 없다 → 4 학생지도로 이동" 같은 인쇄된 이동 안내가 있으면, **응답하지 않고 건너뛸(해당없음 처리할) 문항들만** skipRules 배열에 추출하세요.
     - 매우 중요: targets는 "이동해서 응답할 목적지 문항"이 아니라, **그 조건일 때 생략되어 빈칸으로 남는 문항들**입니다! 바로 다음 문항으로 이어지는 정상 진행(예: "① 있다 → 3-2로 이동")은 skipRule로 만들지 마세요(단, "① 있다 → 3-2, ② 없다 → 3-4"처럼 ① 응답자도 건너뛰는 문항이 있으면 그 생략 문항만 targets=["p10_4"]로 넣으세요).
@@ -1539,10 +1562,18 @@ export default {
 
         const templateObj = JSON.parse(cleaned);
         // allowBlank는 명시된 경우 boolean으로 안전하게 보존하고, 없으면 생략 상태를 유지한다.
+        // optionLabels는 choice 문항의 options에 실제 있는 키만 남기고 trim·빈 값 제거·60자 상한을 적용한다.
         if (templateObj && Array.isArray(templateObj.questions)) {
           templateObj.questions.forEach((q) => {
-            if (q && typeof q === "object" && q.allowBlank !== undefined) {
+            if (!q || typeof q !== "object") return;
+            if (q.allowBlank !== undefined) {
               q.allowBlank = Boolean(q.allowBlank);
+            }
+            const cleanLabels = q.type === "choice" ? sanitizeOptionLabels(q.optionLabels, q.options) : {};
+            if (Object.keys(cleanLabels).length > 0) {
+              q.optionLabels = cleanLabels;
+            } else {
+              delete q.optionLabels;
             }
           });
         }
@@ -1775,7 +1806,9 @@ export default {
 8. methodology.marginOfError(예: ±9.8%p)는 반드시 "단순임의추출 95% 신뢰수준 기준 참고치"임을 명시하세요. methodology.smallSample이 true면 30명 미만 소표본 주의를 반드시 적으세요. methodology.caveats와 missingOverview(무응답·결측 개요)를 한계 서술의 근거로 사용하세요.
 9. demographics에서 skewed: true인 문항은 한 범주가 유효 응답의 60% 이상으로 표본이 편중되었다는 뜻이므로, 표본 편중과 일반화 한계를 반드시 짚으세요.
 10. crossTabs[].stats와 highlights[].stats의 pValue·significant를 사용해 "통계적으로 유의한 차이(p < 0.05)"와 "통계적으로 유의하지 않은 경향성(p >= 0.05 또는 표본 부족)"을 명확히 구분해 서술하세요. significant가 false면 단순 경향성으로만 표현하고, stats.caveat이 있으면(예: 기대빈도 5 미만, n<5, 복수선택) 함께 적으세요.
-11. 출력은 한국어 마크다운만 작성하세요. 코드블록(백틱)으로 감싸지 말고, 인사말이나 메타 설명 없이 바로 보고서 본문으로 시작하세요.`;
+11. 출력은 한국어 마크다운만 작성하세요. 코드블록(백틱)으로 감싸지 말고, 인사말이나 메타 설명 없이 바로 보고서 본문으로 시작하세요.
+12. questions·demographics·crossTabs·highlights의 options/topOption/dist/subgroup 등에 optionLabels가 있거나 "1 (남성)"처럼 코드 뒤에 괄호로 라벨이 붙어 있으면 그 사람이 읽는 라벨을 그대로 사용해 보고서에 적으세요(코드만 단독으로 쓰지 말 것). optionLabels가 없는 문항은 보기 코드만 있으므로 라벨을 지어내지 말고 JSON에 있는 값 그대로 인용하세요.
+13. 전달된 데이터는 검수가 완료된 최종 데이터로 간주하세요. "검수 필요", "검수 전 수치", "검수 완료 필요" 같은 문구나 검수 관련 개선 제안을 넣지 마세요.`;
 
         const reportUserPrompt = `아래는 1단계 코드 집계 결과 JSON입니다. 이 수치만 근거로 설문 분석 보고서를 한국어 마크다운으로 작성하세요.
 
@@ -1784,7 +1817,7 @@ ${analysisJson}
 
 작성 형식(정확히 아래 6개 섹션 제목을 그대로 사용):
 ## 1. 조사 개요·표본오차·한계
-- methodology의 totalRespondents·completedCount·reviewCount·questionCount로 조사 규모를 밝히고, marginOfError를 "단순임의추출 95% 신뢰수준 기준 참고치"라고 명시하세요.
+- methodology의 totalRespondents·questionCount로 조사 규모를 밝히고, marginOfError를 "단순임의추출 95% 신뢰수준 기준 참고치"라고 명시하세요.
 - smallSample이 true면 소표본 주의(n<30)를, caveats·missingOverview(무응답/결측 개요)를 근거로 한계를 적으세요.
 - 핵심 발견 3~5개를 정확한 수치와 함께 불릿으로 정리하세요.
 ## 2. 응답자 특성
