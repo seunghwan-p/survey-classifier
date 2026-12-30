@@ -2171,9 +2171,27 @@
         const mean = Number(q.mean);
         const n = Number(q.n);
         if (!(max >= 3) || !Number.isFinite(mean) || !(n > 0)) return;
-        const pct = promptExportPct100(mean, max);
+        // 100점 환산은 엑셀 `분석` R7 수식((AVERAGE−1)÷(만점−1)×100)과 같도록
+        // 반올림된 summary.mean 대신 보기별 count 로 원평균을 복원해 쓴다(가능한 경우).
+        let rawMean = mean;
+        const options = Array.isArray(q.options) ? q.options : [];
+        if (options.length) {
+          let sum = 0;
+          let cnt = 0;
+          let ok = true;
+          options.forEach(o => {
+            const optText = String(o && typeof o === 'object' ? (o.option === undefined || o.option === null ? '' : o.option) : o).trim();
+            const count = Number(o && typeof o === 'object' ? o.count : NaN);
+            if (!/^\d+(\.\d+)?$/.test(optText) || !Number.isFinite(count)) { ok = false; return; }
+            sum += Number(optText) * count;
+            cnt += count;
+          });
+          if (ok && cnt > 0) rawMean = sum / cnt;
+        }
+        const pct = promptExportPct100(rawMean, max);
         rows.push({
-          idx, id: String(q.id || ''), title: String(q.title || ''), n, mean, max,
+          idx, id: String(q.id || ''), title: String(q.title || ''), n,
+          mean: reportRound(rawMean, 2), max,
           pct100: pct === null ? null : reportRound(pct, 1),
         });
       });
