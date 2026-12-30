@@ -664,6 +664,275 @@
       });
     }
 
+    // ---- 리서치 분석형 4시트 엑셀 (분석 · 원본 · 요약 · 가이드) ----
+    // 분석 시트: 1~10행 = 문항 메타·수식 요약, 11행~ = 응답자 데이터
+    // 가이드 시트: 2행 B2 = 기준 문항 ID 입력, 5행 헤더 / 6행~ = 문항별 차원 매핑 표, 하단 = 보기 코드북
+    const ANALYSIS_HEADER_LAST_ROW = 10;
+    const ANALYSIS_GUIDE_MAP_HEADER_ROW = 5;
+    const ANALYSIS_GUIDE_MAP_START_ROW = 6;
+
+    function getExcelColumnLetter(colIndex) {
+      let n = Math.max(0, Math.floor(Number(colIndex) || 0));
+      let out = '';
+      while (n > 0) {
+        const rem = (n - 1) % 26;
+        out = String.fromCharCode(65 + rem) + out;
+        n = Math.floor((n - 1) / 26);
+      }
+      return out;
+    }
+
+    // 객관식 보기가 1..N (N=3~10) 연속 정수면 리커트 척도로 본다 (report.js 의 reportLikertMax 와 같은 기준).
+    function getAnalysisLikertMax(q) {
+      if (!q || q.type !== 'choice' || q.multiSelect) return 0;
+      const opts = (Array.isArray(q.options) ? q.options : [])
+        .map(o => (o === null || o === undefined ? '' : String(o)).trim());
+      if (opts.length < 3 || opts.length > 10) return 0;
+      const nums = opts.map(o => (/^-?\d+$/.test(o) ? Number(o) : NaN));
+      if (nums.some(n => !Number.isFinite(n))) return 0;
+      const uniq = Array.from(new Set(nums)).sort((a, b) => a - b);
+      if (uniq.length !== opts.length) return 0;
+      if (uniq[0] !== 1 || uniq[uniq.length - 1] !== uniq.length) return 0;
+      const max = uniq[uniq.length - 1];
+      return max >= 3 && max <= 10 ? max : 0;
+    }
+
+    // 분석 시트 R2(문항 유형) 한글 표시
+    function getAnalysisQuestionTypeLabel(q) {
+      if (!q) return '';
+      if (q.type === 'choice') {
+        if (q.multiSelect) return '복수선택';
+        return getAnalysisLikertMax(q) > 0 ? '리커트' : '단일선택';
+      }
+      if (q.type === 'age') return '나이';
+      if (q.type === 'number') return '숫자';
+      if (q.type === 'noul') return '주관식';
+      if (q.type === 'phone') return '휴대전화';
+      return q.type ? String(q.type) : '기타';
+    }
+
+    function getAnalysisScaleMax(q) {
+      const max = getAnalysisLikertMax(q);
+      return max > 0 ? max : null;
+    }
+
+    function isAnalysisNumericQuestion(q) {
+      if (!q) return false;
+      if (q.type === 'age' || q.type === 'number') return true;
+      return q.type === 'choice' && !q.multiSelect;
+    }
+
+    function isAnalysisAverageQuestion(q) {
+      if (!q) return false;
+      if (q.type === 'age' || q.type === 'number') return true;
+      return getAnalysisLikertMax(q) > 0;
+    }
+
+    // 리커트·단일선택(숫자 코드)·age/number 의 유효한 숫자 문자열은 실제 숫자로 저장한다.
+    // 빈 값은 null 로 두어 셀을 만들지 않으므로 COUNTA 가 빈 응답을 세지 않는다.
+    function toAnalysisCellValue(q, rawValue) {
+      const s = rawValue === null || rawValue === undefined ? '' : String(rawValue);
+      if (s === '') return null;
+      if (isAnalysisNumericQuestion(q)) {
+        const trimmed = s.trim();
+        if (/^-?\d+(\.\d+)?$/.test(trimmed)) {
+          const num = Number(trimmed);
+          if (Number.isFinite(num)) return num;
+        }
+      }
+      return s;
+    }
+
+    function getAnalysisOptionLabels(q) {
+      const raw = q && q.optionLabels && typeof q.optionLabels === 'object' && !Array.isArray(q.optionLabels) ? q.optionLabels : null;
+      if (!raw) return {};
+      const out = {};
+      const opts = Array.isArray(q.options) ? q.options : [];
+      const keys = opts.length ? opts.map(o => String(o)) : Object.keys(raw);
+      keys.forEach(key => {
+        if (!Object.prototype.hasOwnProperty.call(raw, key)) return;
+        const v = raw[key];
+        if (typeof v !== 'string' && typeof v !== 'number') return;
+        const label = String(v).trim();
+        if (label) out[key] = label;
+      });
+      return out;
+    }
+
+    // 가이드 시트: 상단 설정 영역(기준 문항 ID · 문항별 차원 매핑) + 하단 보기 코드북
+    function buildExcelGuideSheetRows() {
+      const questions = getExportQuestions();
+      const mapHeaderRow = ANALYSIS_GUIDE_MAP_HEADER_ROW;
+      const mapStartRow = ANALYSIS_GUIDE_MAP_START_ROW;
+      const mapEndRow = mapStartRow + Math.max(0, questions.length - 1);
+      const rows = [];
+
+      rows.push(['분석 가이드 — 아래 설정 칸(기준 문항 ID · 차원명)을 채우면 분석 시트의 차원 · 차원 평균 · 상관계수 · 중요도가 자동 계산됩니다.']);
+      // 2행: B2 = 기준 문항 ID 입력 칸 (기본 빈칸, 분석 시트 R9 수식이 가이드!$B$2 를 참조)
+      rows.push(['기준 문항 ID (상관계수 대상, 예: p20_1)', null, '← 문항 ID를 입력하세요. 비워두면 상관계수 · 중요도는 빈칸으로 표시됩니다.']);
+      rows.push(['문항별 차원 매핑 — 아래 표의 F열 "차원명(직접 입력)"에 같은 이름을 입력한 문항끼리 묶여 분석 시트 R3(차원) · R8(차원 평균)이 계산됩니다.']);
+      rows.push([]);
+      // 5행: 매핑 표 헤더 — B=문항 ID, C=문항 제목, D=유형, E=척도 만점, F=차원명(직접 입력)
+      rows.push(['문항별 차원 매핑 표', '문항 ID', '문항 제목', '유형', '척도 만점', '차원명(직접 입력)']);
+      questions.forEach(q => {
+        const qid = q && q.id !== undefined && q.id !== null ? String(q.id) : '';
+        rows.push([null, qid, getExportQuestionTitle(q), getAnalysisQuestionTypeLabel(q), getAnalysisScaleMax(q), null]);
+      });
+      rows.push([]);
+      // 하단: 보기 코드북 (ORD · COLUMN · QUESTION · TYPE · VALUE · LABEL)
+      rows.push(['보기 코드북 (자동 생성 — options · optionLabels 자동 전개)']);
+      const codebookHeaderRow = rows.length + 1; // 1-based
+      rows.push(['ORD', 'COLUMN', 'QUESTION', 'TYPE', 'VALUE', 'LABEL']);
+      let ord = 0;
+      questions.forEach((q, qi) => {
+        const colLetter = getExcelColumnLetter(qi + 2); // 분석 시트 B열부터
+        const qid = q && q.id !== undefined && q.id !== null ? String(q.id) : '';
+        const typeLabel = getAnalysisQuestionTypeLabel(q);
+        const opts = Array.isArray(q.options) ? q.options.map(o => (o === null || o === undefined ? '' : String(o))) : [];
+        const labels = getAnalysisOptionLabels(q);
+        let entries = opts.map(o => ({ value: o, label: labels[o] || o }));
+        if (!entries.length && Object.keys(labels).length) {
+          entries = Object.keys(labels).map(k => ({ value: k, label: labels[k] }));
+        }
+        entries.forEach(en => {
+          ord += 1;
+          rows.push([ord, colLetter, qid, typeLabel, en.value, en.label]);
+        });
+      });
+
+      return { rows, mapHeaderRow, mapStartRow, mapEndRow, codebookHeaderRow };
+    }
+
+    // 분석 시트: 1~10행 = 문항 메타·수식 요약(실제 엑셀 수식), 11행~ = 응답자 데이터
+    function buildExcelAnalysisSheet(guideInfo) {
+      const questions = getExportQuestions();
+      const results = Array.isArray(state.results) ? state.results : [];
+      const table = buildResultsExportTable();
+      const qCount = questions.length;
+      const dataStartRow = ANALYSIS_HEADER_LAST_ROW + 1; // 11
+      const lastRow = ANALYSIS_HEADER_LAST_ROW + results.length; // 데이터 마지막 행 (N>=1)
+      const firstQCol = 2; // B
+      const lastQCol = 1 + qCount; // 마지막 문항 열 (문항이 없으면 A)
+      const memoCol = lastQCol + 1;
+      const lastQLetter = getExcelColumnLetter(lastQCol);
+      const memoLetter = getExcelColumnLetter(memoCol);
+      const gs = guideInfo.mapStartRow;
+      const ge = guideInfo.mapEndRow;
+      const qLetter = (idx) => getExcelColumnLetter(firstQCol + idx);
+      const rows = [];
+
+      // R1: 문항 ID
+      const r1 = ['문항 ID'];
+      questions.forEach(q => r1.push(q && q.id !== undefined && q.id !== null ? String(q.id) : ''));
+      r1.push('memo');
+      rows.push(r1);
+
+      // R2: 문항 유형
+      const r2 = ['문항 유형'];
+      questions.forEach(q => r2.push(getAnalysisQuestionTypeLabel(q)));
+      r2.push('메모');
+      rows.push(r2);
+
+      // R3: 차원 — 가이드 시트 문항별 매핑 표(F열 차원명)를 INDEX/MATCH 로 조회
+      const r3 = ['차원'];
+      questions.forEach((q, idx) => {
+        const L = qLetter(idx);
+        // 매핑되지 않은 문항은 INDEX 가 빈 셀을 0 으로 반환하므로 T() 로 감싸 텍스트만 남기고 빈칸("") 처리한다.
+        r3.push({ t: 'n', f: 'IFERROR(T(INDEX(가이드!$F$' + gs + ':$F$' + ge + ',MATCH(' + L + '$1,가이드!$B$' + gs + ':$B$' + ge + ',0))),"")' });
+      });
+      r3.push(null);
+      rows.push(r3);
+
+      // R4: 문항 제목 (첫 열 A4 는 응답자 ID 열 머리글)
+      const r4 = ['응답자 ID'];
+      questions.forEach(q => r4.push(getExportQuestionTitle(q)));
+      r4.push('검수자 메모');
+      rows.push(r4);
+
+      // R5: 응답 개수 (문항 열 + 메모 열)
+      const r5 = ['응답 개수'];
+      questions.forEach((q, idx) => {
+        const L = qLetter(idx);
+        r5.push({ t: 'n', f: 'COUNTA(' + L + dataStartRow + ':' + L + lastRow + ')' });
+      });
+      r5.push({ t: 'n', f: 'COUNTA(' + memoLetter + dataStartRow + ':' + memoLetter + lastRow + ')' });
+      rows.push(r5);
+
+      // R6: 평균(원점수) — 리커트/숫자(age, number) 열에만
+      const r6 = ['평균(원점수)'];
+      questions.forEach((q, idx) => {
+        const L = qLetter(idx);
+        if (isAnalysisAverageQuestion(q)) {
+          r6.push({ t: 'n', f: 'IFERROR(AVERAGE(' + L + dataStartRow + ':' + L + lastRow + '),"")', z: '0.00' });
+        } else {
+          r6.push(null);
+        }
+      });
+      r6.push(null);
+      rows.push(r6);
+
+      // R7: 평균(100점 환산) — 리커트(척도 1..M) 열에만
+      const r7 = ['평균(100점 환산)'];
+      questions.forEach((q, idx) => {
+        const L = qLetter(idx);
+        const max = getAnalysisLikertMax(q);
+        if (max > 0) {
+          r7.push({ t: 'n', f: 'IFERROR((AVERAGE(' + L + dataStartRow + ':' + L + lastRow + ')-1)/(' + max + '-1)*100,"")', z: '0.0' });
+        } else {
+          r7.push(null);
+        }
+      });
+      r7.push(null);
+      rows.push(r7);
+
+      // R8: 차원 평균 — 같은 차원의 평균(100점 환산) 값들을 AVERAGEIF 로 평균
+      const r8 = ['차원 평균'];
+      questions.forEach((q, idx) => {
+        const L = qLetter(idx);
+        r8.push({ t: 'n', f: 'IFERROR(IF(' + L + '$3="","",AVERAGEIF($B$3:$' + lastQLetter + '$3,' + L + '$3,$B$7:$' + lastQLetter + '$7)),"")', z: '0.0' });
+      });
+      r8.push(null);
+      rows.push(r8);
+
+      // R9: 상관계수 — 가이드!$B$2 기준 문항 ID 와의 피어슨 상관계수
+      const r9 = ['상관계수'];
+      questions.forEach((q, idx) => {
+        const L = qLetter(idx);
+        const other = 'INDEX($B$' + dataStartRow + ':$' + lastQLetter + '$' + lastRow + ',0,MATCH(가이드!$B$2,$B$1:$' + lastQLetter + '$1,0))';
+        r9.push({ t: 'n', f: 'IFERROR(IF(가이드!$B$2="","",CORREL(' + L + dataStartRow + ':' + L + lastRow + ',' + other + ')),"")', z: '0.00' });
+      });
+      r9.push(null);
+      rows.push(r9);
+
+      // R10: 중요도 — 상관계수 절댓값 비중 (텍스트 "" 안전: SUMIF 로 절댓값 합산)
+      const absSum = 'SUMIF($B$9:$' + lastQLetter + '$9,">0")-SUMIF($B$9:$' + lastQLetter + '$9,"<0")';
+      const r10 = ['중요도'];
+      questions.forEach((q, idx) => {
+        const L = qLetter(idx);
+        r10.push({ t: 'n', f: 'IFERROR(IF(OR(' + L + '9="",' + absSum + '=0),"",ABS(' + L + '9)/(' + absSum + ')),"")', z: '0.0%' });
+      });
+      r10.push(null);
+      rows.push(r10);
+
+      // R11~: 응답자 데이터 (리커트·숫자·단일선택 숫자 코드는 실제 숫자로 저장)
+      results.forEach(r => {
+        const row = [r && r.respondentId !== undefined && r.respondentId !== null ? String(r.respondentId) : null];
+        questions.forEach(q => row.push(toAnalysisCellValue(q, getExportAnswerValue(r, q))));
+        row.push(r && r.memo ? String(r.memo) : null);
+        rows.push(row);
+      });
+
+      const ws = XLSX.utils.aoa_to_sheet(rows, { cellDates: false });
+      ws['!cols'] = computeExportColWidths(
+        table.headers,
+        table.rows,
+        [12, ...questions.map(() => 10), 16],
+        [14, ...questions.map(() => 40), 28]
+      );
+      ws['!freeze'] = { xSplit: 1, ySplit: ANALYSIS_HEADER_LAST_ROW, topLeftCell: 'B11', activePane: 'bottomRight', state: 'frozen' };
+      return ws;
+    }
+
     // CSV 수식 인젝션 방지: =, +, -, @ 또는 탭/CR로 시작하는 문자열은 앞에 '를 붙여 엑셀이 수식으로 해석하지 않게 한다.
     function neutralizeFormulaInjection(value) {
       if (value === null || value === undefined) return '';
@@ -704,17 +973,25 @@
         return;
       }
 
-      // Sheet 1: 분류 결과 — 응답자 ID · 전체 문항(state.questions 순서, 주관식 여러 개 포함) · 검수자 메모
       const table = buildResultsExportTable();
-      const wsResults = XLSX.utils.aoa_to_sheet([table.headers, ...table.rows]);
-      wsResults['!cols'] = computeExportColWidths(
+      const guideInfo = buildExcelGuideSheetRows();
+      const wb = XLSX.utils.book_new();
+
+      // Sheet 1: 분석 — 상단 수식 요약(1~10행) + 하단 응답 데이터(11행~)
+      const wsAnalysis = buildExcelAnalysisSheet(guideInfo);
+      XLSX.utils.book_append_sheet(wb, wsAnalysis, '분석');
+
+      // Sheet 2: 원본 — 기존 '분류 결과' 시트와 동일한 순수 원본 행(헤더 + 행)
+      const wsOriginal = XLSX.utils.aoa_to_sheet([table.headers, ...table.rows]);
+      wsOriginal['!cols'] = computeExportColWidths(
         table.headers,
         table.rows,
         [10, ...table.questions.map(() => 10), 16],
         [12, ...table.questions.map(() => 40), 30]
       );
+      XLSX.utils.book_append_sheet(wb, wsOriginal, '원본');
 
-      // Sheet 2: 요약 — 기본 정보 3줄 + 문항별 데이터 요약 표
+      // Sheet 3: 요약 — 기본 정보 3줄 + 문항별 데이터 요약 표 (기존 그대로)
       const summaryRows = buildExcelSummarySheetRows(new Date().toLocaleString('ko-KR'));
       const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows);
       wsSummary['!cols'] = computeExportColWidths(
@@ -723,10 +1000,14 @@
         [10, 20, 10, 10, 9, 8, 24],
         [12, 40, 14, 28, 12, 10, 60]
       );
-
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, wsResults, '분류 결과');
       XLSX.utils.book_append_sheet(wb, wsSummary, '요약');
+
+      // Sheet 4: 가이드 — 기준 문항 ID · 문항별 차원 매핑 표 · 보기 코드북
+      const wsGuide = XLSX.utils.aoa_to_sheet(guideInfo.rows);
+      wsGuide['!cols'] = [
+        { wch: 24 }, { wch: 16 }, { wch: 36 }, { wch: 14 }, { wch: 10 }, { wch: 22 },
+      ];
+      XLSX.utils.book_append_sheet(wb, wsGuide, '가이드');
 
       XLSX.writeFile(wb, `jev_survey_results_${new Date().toISOString().slice(0, 10)}.xlsx`);
       showToast('엑셀(.xlsx) 파일이 다운로드되었습니다.', 'success');
