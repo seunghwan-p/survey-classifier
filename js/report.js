@@ -1468,12 +1468,16 @@
       if (!data || !Array.isArray(data.items) || !data.items.length) return '';
       const W = 640;
       const ROW_H = 46;
-      const H = data.items.length * ROW_H + 2;
+      // 좁은 화면(≤640px)에서는 CSS 로 라벨 글꼴이 21px 로 커져 첫 행 글자 윗부분이
+      // viewBox 상단(y=0) 밖으로 ~6.3 단위 나가 잘린다(13 - 19.33 = -6.33).
+      // 모든 행을 topPad 만큼 내리고 viewBox 높이도 같은 값만큼 늘려 상단 여백을 확보한다.
+      const topPad = 20;
+      const H = topPad + data.items.length * ROW_H + 2;
       const narrow = isReportChartNarrowViewport();
       const labelMax = data.kind === 'likert' ? (narrow ? 18 : 30) : (narrow ? 15 : 24);
       const svg = [];
       data.items.forEach((it, i) => {
-        const y = i * ROW_H;
+        const y = topPad + i * ROW_H;
         const pct = Math.max(0, Math.min(100, Number(it.pct) || 0));
         const barW = pct > 0 ? Math.max(3, (W * pct) / 100) : 0;
         const label = reportChartTruncate(it.title, labelMax);
