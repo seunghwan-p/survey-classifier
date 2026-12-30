@@ -1,9 +1,9 @@
 /** @type {import('tailwindcss').Config} */
 // 정적 빌드: 저장소 루트에서 standalone Tailwind CLI v3.4.x 로 실행
 //   tailwindcss -c tailwind.config.js -i tailwind.input.css -o tailwind.css --minify
-// index.html 을 수정한 뒤에는 위 명령으로 tailwind.css 를 다시 빌드해 함께 커밋한다.
+// index.html 또는 js/*.js 를 수정한 뒤에는 위 명령으로 tailwind.css 를 다시 빌드해 함께 커밋한다.
 module.exports = {
-  content: ['./index.html'],
+  content: ['./index.html', './js/**/*.js'],
   // index.html 안에서 변수·삼항식으로 조합되어 쓰이는 클래스.
   // 소스에 리터럴로 존재하지만, 향후 조합 방식이 바뀌어도 빠지지 않도록 safelist 로 고정한다.
   safelist: [
