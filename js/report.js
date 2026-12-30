@@ -1450,6 +1450,17 @@
       };
     }
 
+    // 좁은 화면(≤640px CSS)에서는 viewBox 640 폭이 ~300px 로 축소된다. 이때는 CSS 미디어 쿼리가
+    // SVG 텍스트를 키우므로(21/17) 라벨을 그 폭에 맞춰 더 짧게 잘라 오른쪽 값 텍스트와 겹치지 않게 한다.
+    function isReportChartNarrowViewport() {
+      try {
+        return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+          && window.matchMedia('(max-width: 640px)').matches;
+      } catch (e) {
+        return false;
+      }
+    }
+
     // viewBox + width=100% 로 데스크톱·모바일 모두 가로 오버플로우 없이 축소된다.
     // 모든 라벨은 escapeHtml 로 이스케이프해 XSS 0건.
     function buildReportChartSvgHtml(analysis) {
@@ -1458,15 +1469,17 @@
       const W = 640;
       const ROW_H = 46;
       const H = data.items.length * ROW_H + 2;
+      const narrow = isReportChartNarrowViewport();
+      const labelMax = data.kind === 'likert' ? (narrow ? 18 : 30) : (narrow ? 15 : 24);
       const svg = [];
       data.items.forEach((it, i) => {
         const y = i * ROW_H;
         const pct = Math.max(0, Math.min(100, Number(it.pct) || 0));
         const barW = pct > 0 ? Math.max(3, (W * pct) / 100) : 0;
-        const label = reportChartTruncate(it.title, data.kind === 'likert' ? 30 : 24);
+        const label = reportChartTruncate(it.title, labelMax);
         const valueText = `${it.display} · n=${reportFormatInt(it.n)}`;
-        svg.push(`<text x="0" y="${y + 13}" font-size="13" font-weight="600" fill="#334155">${escapeHtml(label)}</text>`);
-        svg.push(`<text x="${W}" y="${y + 13}" font-size="12" font-weight="600" fill="#4f46e5" text-anchor="end">${escapeHtml(valueText)}</text>`);
+        svg.push(`<text class="report-chart-label" x="0" y="${y + 13}" font-size="13" font-weight="600" fill="#334155">${escapeHtml(label)}</text>`);
+        svg.push(`<text class="report-chart-value" x="${W}" y="${y + 13}" font-size="12" font-weight="600" fill="#4f46e5" text-anchor="end">${escapeHtml(valueText)}</text>`);
         svg.push(`<rect x="0" y="${y + 21}" width="${W}" height="13" rx="5" fill="#eef2ff"></rect>`);
         if (barW > 0) svg.push(`<rect class="report-chart-bar" x="0" y="${y + 21}" width="${reportRound(barW, 1)}" height="13" rx="5" fill="#6366f1"></rect>`);
       });
@@ -2046,6 +2059,7 @@
         '.report-chart-title{margin:0;font-size:15px;font-weight:800;color:#1e1b4b}',
         '.report-chart-sub{font-size:12px;color:#64748b}',
         '.report-chart-svg{display:block;width:100%;max-width:100%;height:auto}',
+        '@media (max-width:640px){.report-chart-svg .report-chart-label{font-size:21px}.report-chart-svg .report-chart-value{font-size:17px}}',
         '@media print{body{background:#fff}.report-doc{padding:0;max-width:none}.report-markdown h2{page-break-after:avoid}}',
       ].join('\n');
       return `<!DOCTYPE html>\n<html lang="ko">\n<head>\n<meta charset="UTF-8" />\n<meta name="viewport" content="width=device-width, initial-scale=1.0" />\n<title>${docTitle}</title>\n<style>\n${css}\n</style>\n</head>\n<body>\n<main class="report-doc">\n<header class="report-doc-header">\n<h1>${docTitle}</h1>\n<p>${subParts.join(' · ')}</p>\n</header>\n${chartHtml ? chartHtml + '\n' : ''}<article class="report-markdown">\n${body}\n</article>\n</main>\n</body>\n</html>\n`;

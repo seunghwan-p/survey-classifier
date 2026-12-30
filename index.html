@@ -178,6 +178,17 @@
     .report-chart-title { margin: 0; font-size: 13px; font-weight: 800; color: #1e1b4b; }
     .report-chart-sub { font-size: 11px; color: #64748b; }
     .report-chart-svg { display: block; width: 100%; max-width: 100%; height: auto; }
+    /* 좁은 화면(모바일)에서는 viewBox 640 폭이 ~300px 로 축소되므로 SVG 텍스트를 키워 가독성을 확보한다.
+       (라벨은 report.js 에서 좁은 화면 한정으로 더 짧게 잘라 값 텍스트와 겹치지 않게 한다) */
+    @media (max-width: 640px) {
+      .report-chart-svg .report-chart-label { font-size: 21px; }
+      .report-chart-svg .report-chart-value { font-size: 17px; }
+    }
+    /* AI 보고서 모달 헤더 닫기 버튼: 좁은 화면에서 헤더가 여러 줄로 늘어나도 항상 우상단 독립 공간 유지 */
+    .report-header-close { align-self: flex-start; margin-top: -2px; }
+    @media (min-width: 640px) {
+      .report-header-close { align-self: center; margin-top: 0; }
+    }
   </style>
 </head>
 <body class="bg-[#F7F7F5] text-slate-900 font-sans antialiased min-h-screen flex flex-col">
@@ -910,7 +921,7 @@
       <!-- Header -->
       <div class="px-5 py-3.5 border-b border-slate-200/80 flex items-center justify-between gap-3 bg-white shrink-0">
         <div class="min-w-0 flex-1">
-          <div class="flex items-center gap-2 min-w-0">
+          <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5 min-w-0">
             <h3 class="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-1.5 shrink-0">
               <i data-lucide="sparkles" class="w-4 h-4 text-indigo-600"></i>
               AI 설문 분석 보고서
@@ -925,7 +936,7 @@
           </div>
           <p id="reportModalSubtitle" class="text-[11px] text-slate-500 mt-0.5 truncate"></p>
         </div>
-        <button type="button" onclick="closeReportModal()" class="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors" title="닫기">
+        <button type="button" onclick="closeReportModal()" class="report-header-close p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors shrink-0" title="닫기">
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
