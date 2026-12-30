@@ -758,6 +758,8 @@ async function saveProjectReportToD1(env, opts) {
 // - 업스트림이 스트림 시작 전에 non-2xx 를 주면 일반 JSON 오류(aiErrorBody)로 그대로 반환한다.
 // - 응답 헤더를 즉시 text/event-stream 으로 돌려주고(: ping 주석 먼저), content_block_delta(text_delta)를 바로 중계한다.
 // - message_stop 으로 정상 완료되고 본문이 있을 때만 잔액 차감·D1 저장 후 done 이벤트를 보낸다. 오류·중단·빈 응답이면 저장하지 않는다.
+const SSE_KEEPALIVE_INTERVAL_MS = 20000; // thinking 등 긴 침묵 구간에도 SSE 연결 유지용 `: ping` 주기(ms)
+
 function anthropicSseFrame(event, data) {
   return "event: " + event + "\ndata: " + JSON.stringify(data) + "\n\n";
 }
@@ -827,6 +829,7 @@ async function handleAnthropicSseStream(env, opts) {
 
       // 응답 헤더/첫 바이트를 즉시 흘려 보내고(Cloudflare 524 방지), 오래 걸리는 thinking 구간에도 연결이 살아 있게 한다.
       push(": ping\n\n");
+      let pingTimer = setInterval(() => push(": ping\n\n"), SSE_KEEPALIVE_INTERVAL_MS);
       try {
         const reader = claudeResp.body.getReader();
         let buffer = "";
@@ -927,18 +930,18 @@ async function handleAnthropicSseStream(env, opts) {
 
         // 정상 완료(message_stop) 확인 후에만 코드 펜스 제거·잔액 차감·D1 저장·done 이벤트를 수행한다.
         const rawMarkdown = fullText.trim();
-        const generatedAt = new Date().toISOString();
-        const truncated = stopReason === "max_tokens";
-        const finalUsage = usage && typeof usage === "object" ? usage : null;
-        const costUsd = calcClaudeCostUsd(requestedModel, finalUsage);
-        await deductClaudeBalance(env.DB, requestedModel, finalUsage, opts.aiUserId);
-
         if (!rawMarkdown) {
+          // 빈 본문은 실패: 잔액 차감·D1 저장·done 없이 error 이벤트만 보낸다.
           fail("AI 보고서 응답이 비어 있습니다. 다시 시도해 주세요.", { detail: "empty markdown response" });
           closed = true;
           try { controller.close(); } catch (e) {}
           return;
         }
+        const generatedAt = new Date().toISOString();
+        const truncated = stopReason === "max_tokens";
+        const finalUsage = usage && typeof usage === "object" ? usage : null;
+        const costUsd = calcClaudeCostUsd(requestedModel, finalUsage);
+        await deductClaudeBalance(env.DB, requestedModel, finalUsage, opts.aiUserId);
         const cleanedMarkdown = rawMarkdown
           .replace(/^```(?:markdown|md)?\s*/i, "")
           .replace(/\s*```$/, "")
@@ -987,6 +990,11 @@ async function handleAnthropicSseStream(env, opts) {
         fail("AI 보고서 스트림 처리 중 오류가 발생했습니다. 다시 시도해 주세요.", err);
         closed = true;
         try { controller.close(); } catch (e) {}
+      } finally {
+        if (pingTimer !== null) {
+          clearInterval(pingTimer);
+          pingTimer = null;
+        }
       }
     },
   });

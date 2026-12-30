@@ -3879,9 +3879,9 @@
           const choiceQs = flagged.filter(q => q.type === 'choice');
           const hasTextOrPhone = flagged.some(q => q.type === 'noul' || q.type === 'phone');
           const numberQs = flagged.filter(q => q.type === 'age' || q.type === 'number');
-          if (hasTextOrPhone && flagged.length >= 2) {
-            // number/age는 통합 호출에서 빼고(=기존 /read-number 경로) 나머지만 /verify-page로 보낸다.
-            const pageQs = flagged.filter(q => q.type !== 'age' && q.type !== 'number');
+          // number/age는 통합 호출에서 빼고(=기존 /read-number 경로) 나머지만 /verify-page로 보낸다.
+          const pageQs = flagged.filter(q => q.type !== 'age' && q.type !== 'number');
+          if (hasTextOrPhone && pageQs.length >= 2) {
             targets.push({ result: t.result, page: t.page, file: t.file, questions: pageQs, mode: 'verify-page' });
           } else if (choiceQs.length > 0) {
             targets.push({ result: t.result, page: t.page, file: t.file, questions: choiceQs, mode: 'verify-choices' });
@@ -3895,7 +3895,7 @@
       });
 
       if (!targets.length) {
-        showToast('검수 필요한 객관식 문항이 없습니다.', 'info');
+        showToast('검수 필요한 문항이 없습니다.', 'info');
         return;
       }
 
@@ -4301,6 +4301,7 @@
           const selected = [];
           let minSelectedConf = 1;
           let maxProb = 0;
+          let qNeedsReview = false;
           q.options.forEach((opt, optIdx) => {
             const rawM = apiResult[`${q.id}__m${optIdx}`];
             let prob = 0;
@@ -4317,14 +4318,18 @@
             }
             if (prob >= 0.3 && prob < 0.7) {
               pageReviewIssue = true;
+              qNeedsReview = true;
             }
           });
           const multiVal = selected.length > 0 ? selected.join(', ') : '미체크';
           const finalConf = selected.length > 0 ? minSelectedConf : +(1 - maxProb).toFixed(2);
+          // '미체크'는 isQuestionNeedsReview 규칙상 항상 검수 필요
+          if (selected.length === 0) qNeedsReview = true;
           if (finalConf < state.settings.choiceThreshold) {
             pageReviewIssue = true;
+            qNeedsReview = true;
           }
-          answers[q.id] = { value: multiVal, confidence: isNaN(finalConf) ? 0 : finalConf, page: pNum, model: 'jev', escalated: false };
+          answers[q.id] = { value: multiVal, confidence: isNaN(finalConf) ? 0 : finalConf, page: pNum, model: 'jev', escalated: false, needsReview: qNeedsReview };
           continue;
         }
         const raw = apiResult[q.id];
