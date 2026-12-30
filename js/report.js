@@ -71,7 +71,72 @@
       followupRunning: false,
       followupMode: 'qa',
       truncated: false,
+      abortHandle: null,
     };
+
+    // ---- 보고서 생성·수정 중지 (AbortController + 305초 타임아웃 타이머) ----
+    // AbortController가 있으면 수동 중지(controller.abort)와 타임아웃 타이머를 함께 쓴다.
+    // 없는 구형 환경(또는 QuickJS 테스트의 최소 목)에서는 기존 AbortSignal.timeout으로 폴백한다.
+    function createReportAbort(timeoutMs) {
+      const handle = {
+        controller: null,
+        signal: undefined,
+        timedOut: false,
+        stopped: false,
+        timer: null,
+        abort: function () {},
+        clear: function () {},
+      };
+      if (typeof AbortController !== 'undefined') {
+        handle.controller = new AbortController();
+        handle.signal = handle.controller.signal;
+        handle.abort = function (reason) {
+          if (reason === 'user') handle.stopped = true;
+          try { handle.controller.abort(); } catch (e) {}
+        };
+        if (timeoutMs > 0 && typeof setTimeout === 'function') {
+          handle.timer = setTimeout(function () {
+            handle.timer = null;
+            handle.timedOut = true;
+            try { handle.controller.abort(); } catch (e) {}
+          }, timeoutMs);
+        }
+        handle.clear = function () {
+          if (handle.timer && typeof clearTimeout === 'function') {
+            try { clearTimeout(handle.timer); } catch (e) {}
+          }
+          handle.timer = null;
+        };
+      } else if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
+        handle.signal = AbortSignal.timeout(timeoutMs);
+      }
+      return handle;
+    }
+
+    function showReportStopBar(kind) {
+      const bar = document.getElementById('reportStopBar');
+      const text = document.getElementById('reportStopBarText');
+      const btn = document.getElementById('reportStopBtn');
+      const isRevise = kind === 'revise';
+      if (text) text.textContent = isRevise ? '보고서를 수정하는 중…' : '보고서를 생성하는 중…';
+      if (btn) {
+        btn.textContent = isRevise ? '수정 중지' : '생성 중지';
+        btn.disabled = false;
+      }
+      if (bar) bar.classList.remove('hidden');
+    }
+
+    function hideReportStopBar() {
+      const bar = document.getElementById('reportStopBar');
+      if (bar) bar.classList.add('hidden');
+    }
+
+    function stopReportTask() {
+      const handle = reportState.abortHandle;
+      if (handle && typeof handle.abort === 'function') handle.abort('user');
+      const btn = document.getElementById('reportStopBtn');
+      if (btn) btn.disabled = true;
+    }
 
     function reportRound(n, digits) {
       const f = Math.pow(10, digits === undefined ? 1 : digits);
@@ -717,6 +782,15 @@
           if (capped.omitted > 0) summary.optionsOmitted = capped.omitted;
         }
         summary.options = optionRows;
+        // 리커트(1..N 연속 정수 보기) 문항은 만점(likertMax)과 평균을 남겨 요약 차트·보고서가 바로 쓴다.
+        if (!tally.isMulti) {
+          const likertMax = reportLikertMax(q);
+          if (likertMax > 0) {
+            summary.likertMax = likertMax;
+            const stats = reportOutcomeStats(q, results);
+            if (stats.n > 0 && stats.mean !== null && stats.mean !== undefined) summary.mean = reportRound(stats.mean, 2);
+          }
+        }
       } else if (kind === 'age' || kind === 'number') {
         const nums = [];
         (results || []).forEach(r => {
@@ -1218,12 +1292,28 @@
 
     // Worker 의 SSE 응답(text/event-stream)을 청크 경계와 무관하게 읽어 callbacks 로 전달하고,
     // 마지막 done 이벤트의 data 로 resolve 한다. error 이벤트·미완료 스트림은 reject.
+    // signal(AbortSignal)이 callbacks.signal 로 오면 abort 시 reader.cancel()로 스트림 읽기를 즉시 끊는다.
     async function readReportSseStream(response, callbacks) {
       const cb = callbacks && typeof callbacks === 'object' ? callbacks : {};
       if (!response || !response.body || typeof response.body.getReader !== 'function') {
         throw new Error('보고서 스트림 응답을 읽을 수 없습니다. 다시 시도해 주세요.');
       }
+      const signal = cb.signal && typeof cb.signal === 'object' ? cb.signal : null;
       const reader = response.body.getReader();
+      const abortError = () => {
+        const e = new Error('보고서 스트림이 중단되었습니다.');
+        e.name = 'AbortError';
+        return e;
+      };
+      const cancelReader = () => {
+        try { if (typeof reader.cancel === 'function') reader.cancel(); } catch (e) {}
+      };
+      let onAbort = null;
+      if (signal && typeof signal.addEventListener === 'function') {
+        onAbort = () => { cancelReader(); };
+        if (signal.aborted) onAbort();
+        else signal.addEventListener('abort', onAbort);
+      }
       const decoder = new TextDecoder('utf-8');
       let buffer = '';
       let doneData = null;
@@ -1268,11 +1358,142 @@
           try { await reader.cancel(); } catch (e) {}
         }
       } finally {
+        if (signal && onAbort && typeof signal.removeEventListener === 'function') {
+          try { signal.removeEventListener('abort', onAbort); } catch (e) {}
+        }
         try { if (typeof reader.releaseLock === 'function') reader.releaseLock(); } catch (e) {}
       }
+      if (signal && signal.aborted) throw abortError();
       if (streamError) throw streamError;
       if (!doneData) throw new Error('보고서 스트림이 완료되지 않았습니다. 다시 시도해 주세요.');
       return doneData;
+    }
+
+    // ---- 보고서 인라인 SVG 막대 차트 (외부 라이브러리 0, 1단계 payload 확정 수치만 사용) ----
+    function reportChartTruncate(text, maxChars) {
+      const s = String(text === null || text === undefined ? '' : text).replace(/\s+/g, ' ').trim();
+      const chars = Array.from(s);
+      if (chars.length <= maxChars) return s;
+      return chars.slice(0, Math.max(1, maxChars - 1)).join('') + '…';
+    }
+
+    // 차트 데이터 선정:
+    //  ① 리커트(척도) 평균이 있는 문항 → 만점 대비 평균이 낮은 순(개선 시급 순) 상위 최대 10개
+    //  ② 없으면 객관식 최빈 응답 비율 → 높은 순 상위 최대 10개
+    //  ③ 그릴 데이터도 없으면 null → 차트 블록을 안전하게 생략(빈 박스·깨진 SVG 금지)
+    function buildReportChartData(analysis) {
+      const payload = analysis && typeof analysis === 'object' ? analysis : null;
+      const questions = payload && Array.isArray(payload.questions) ? payload.questions : [];
+      const likert = [];
+      questions.forEach((q, idx) => {
+        if (!q || typeof q !== 'object') return;
+        if (q.type !== 'choice') return;
+        const max = Number(q.likertMax);
+        const mean = Number(q.mean);
+        const n = Number(q.n);
+        if (!(max >= 3) || !Number.isFinite(mean) || !(n > 0)) return;
+        const ratio = mean / max;
+        likert.push({
+          idx,
+          title: String(q.title || q.id || '문항'),
+          mean,
+          n,
+          max,
+          ratio,
+          pct: Math.max(0, Math.min(100, ratio * 100)),
+          display: `평균 ${Number(mean).toFixed(2)} / ${max}`,
+        });
+      });
+      if (likert.length) {
+        likert.sort((a, b) => (a.ratio !== b.ratio ? a.ratio - b.ratio : (a.mean !== b.mean ? a.mean - b.mean : a.idx - b.idx)));
+        const items = likert.slice(0, 10);
+        return {
+          kind: 'likert',
+          title: '척도 문항 평균 (낮은 순 · 개선 시급)',
+          subtitle: `만점 대비 평균 · ${items.length}개 문항`,
+          items,
+        };
+      }
+      const shares = [];
+      questions.forEach((q, idx) => {
+        if (!q || typeof q !== 'object') return;
+        if (q.type !== 'choice' && q.type !== 'multiSelect') return;
+        const n = Number(q.n);
+        if (!(n > 0)) return;
+        const opts = Array.isArray(q.options) ? q.options : [];
+        let top = null;
+        opts.forEach(o => {
+          if (!o || typeof o !== 'object') return;
+          const c = Number(o.count) || 0;
+          if (!(c > 0)) return;
+          if (!top || c > (Number(top.count) || 0)) top = o;
+        });
+        if (!top) return;
+        const pct = Math.max(0, Math.min(100, Number(top.pct) || 0));
+        shares.push({
+          idx,
+          title: String(q.title || q.id || '문항'),
+          n,
+          max: 100,
+          pct,
+          display: `최빈 ${reportChartTruncate(String(top.option), 14)} · ${reportRound(pct, 1)}%`,
+        });
+      });
+      if (!shares.length) return null;
+      shares.sort((a, b) => (b.pct !== a.pct ? b.pct - a.pct : a.idx - b.idx));
+      const items = shares.slice(0, 10);
+      return {
+        kind: 'topshare',
+        title: '객관식 최빈 응답 비율 (높은 순)',
+        subtitle: `유효 응답 기준 · ${items.length}개 문항`,
+        items,
+      };
+    }
+
+    // viewBox + width=100% 로 데스크톱·모바일 모두 가로 오버플로우 없이 축소된다.
+    // 모든 라벨은 escapeHtml 로 이스케이프해 XSS 0건.
+    function buildReportChartSvgHtml(analysis) {
+      const data = buildReportChartData(analysis);
+      if (!data || !Array.isArray(data.items) || !data.items.length) return '';
+      const W = 640;
+      const ROW_H = 46;
+      const H = data.items.length * ROW_H + 2;
+      const svg = [];
+      data.items.forEach((it, i) => {
+        const y = i * ROW_H;
+        const pct = Math.max(0, Math.min(100, Number(it.pct) || 0));
+        const barW = pct > 0 ? Math.max(3, (W * pct) / 100) : 0;
+        const label = reportChartTruncate(it.title, data.kind === 'likert' ? 30 : 24);
+        const valueText = `${it.display} · n=${reportFormatInt(it.n)}`;
+        svg.push(`<text x="0" y="${y + 13}" font-size="13" font-weight="600" fill="#334155">${escapeHtml(label)}</text>`);
+        svg.push(`<text x="${W}" y="${y + 13}" font-size="12" font-weight="600" fill="#4f46e5" text-anchor="end">${escapeHtml(valueText)}</text>`);
+        svg.push(`<rect x="0" y="${y + 21}" width="${W}" height="13" rx="5" fill="#eef2ff"></rect>`);
+        if (barW > 0) svg.push(`<rect class="report-chart-bar" x="0" y="${y + 21}" width="${reportRound(barW, 1)}" height="13" rx="5" fill="#6366f1"></rect>`);
+      });
+      const aria = escapeHtml(`${data.title} (${data.subtitle})`);
+      return `<section class="report-chart" data-report-chart="${escapeHtml(data.kind)}">
+  <div class="report-chart-head">
+    <h4 class="report-chart-title">${escapeHtml(data.title)}</h4>
+    <span class="report-chart-sub">${escapeHtml(data.subtitle)}</span>
+  </div>
+  <svg class="report-chart-svg" viewBox="0 0 ${W} ${H}" width="100%" preserveAspectRatio="xMidYMin meet" role="img" aria-label="${aria}" xmlns="http://www.w3.org/2000/svg">${svg.join('')}</svg>
+</section>`;
+    }
+
+    function getReportChartAnalysis() {
+      if (reportState.analysisPayload && typeof reportState.analysisPayload === 'object') return reportState.analysisPayload;
+      if (reportState.lastReportAnalysis && typeof reportState.lastReportAnalysis === 'object') return reportState.lastReportAnalysis;
+      // D1 저장본처럼 payload 없이 다시 그릴 때는 현재 state.results로 결정론적 1단계 집계만 재구성한다(상태 변경 없음, API 비용 0).
+      if (Array.isArray(state.results) && state.results.length) {
+        try { return buildReportAnalysisPayload(); } catch (e) { return null; }
+      }
+      return null;
+    }
+
+    // 모달 본문·스트리밍 미리보기·HTML 다운로드가 모두 같은 차트+마크다운 구성을 쓴다.
+    function composeReportContentHtml(markdown) {
+      const chartHtml = buildReportChartSvgHtml(getReportChartAnalysis());
+      return (chartHtml ? chartHtml + '\n' : '') + renderReportMarkdown(markdown);
     }
 
     // 스트리밍 미리보기 렌더: 스크롤이 맨 아래 근처일 때만 따라 내려간다(강제 스크롤 금지).
@@ -1286,7 +1507,7 @@
         const ch = Number(scroller.clientHeight);
         stick = Number.isFinite(sh) && Number.isFinite(st) && Number.isFinite(ch) && (sh - st - ch) < 120;
       }
-      contentEl.innerHTML = renderReportMarkdown(markdown);
+      contentEl.innerHTML = composeReportContentHtml(markdown);
       if (stick && scroller) scroller.scrollTop = Number(scroller.scrollHeight);
     }
 
@@ -1623,13 +1844,20 @@
       // 보고서 수정(revise)만 SSE 스트리밍 사용(Q&A 는 기존 빠른 JSON 유지). 미지원 환경은 stream 없이 JSON.
       if (isRevise && reportStreamingSupported()) payload.stream = true;
       reportState.followupRunning = true;
+      const abortHandle = isRevise ? createReportAbort(REPORT_FOLLOWUP_TIMEOUT_MS) : null;
+      if (abortHandle) {
+        reportState.abortHandle = abortHandle;
+        showReportStopBar('revise');
+      }
       updateReportFollowupUI();
       try {
         const res = await fetch(endpoint + '/report-followup', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...scBuildAuthHeaders(endpoint) },
           body: JSON.stringify(payload),
-          signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(REPORT_FOLLOWUP_TIMEOUT_MS) : undefined,
+          signal: abortHandle
+            ? abortHandle.signal
+            : ((typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(REPORT_FOLLOWUP_TIMEOUT_MS) : undefined),
         });
         let data = null;
         const resContentType = (res && res.headers && typeof res.headers.get === 'function') ? String(res.headers.get('content-type') || '') : '';
@@ -1656,6 +1884,7 @@
                 if (statusEl) statusEl.textContent = '보고서 수정 중… 분석·구성 중…';
               },
               onDelta: onStreamDelta,
+              signal: abortHandle ? abortHandle.signal : undefined,
             });
             if (!data || data.ok !== true || typeof data.markdown !== 'string' || !data.markdown.trim()) {
               throw new Error('보고서 수정 응답이 비어 있습니다. 다시 시도해 주세요.');
@@ -1664,8 +1893,13 @@
             if (live.timer && typeof clearTimeout === 'function') clearTimeout(live.timer);
             live.timer = null;
             reportState.markdown = previousMarkdown;
-            const contentEl = document.getElementById('reportContent');
-            if (contentEl) contentEl.innerHTML = renderReportMarkdown(previousMarkdown);
+            if (typeof composeReportContentHtml === 'function') {
+              const contentEl = document.getElementById('reportContent');
+              if (contentEl) contentEl.innerHTML = composeReportContentHtml(previousMarkdown);
+            } else {
+              const contentEl = document.getElementById('reportContent');
+              if (contentEl) contentEl.innerHTML = renderReportMarkdown(previousMarkdown);
+            }
             throw streamErr;
           }
           if (live.timer && typeof clearTimeout === 'function') clearTimeout(live.timer);
@@ -1739,16 +1973,29 @@
         }
       } catch (err) {
         const name = err && err.name ? String(err.name) : '';
-        let msg = err && err.message ? String(err.message) : (isRevise ? '보고서 수정에 실패했습니다.' : '후속 질문에 실패했습니다.');
-        if (name === 'TimeoutError' || name === 'AbortError') {
-          msg = isRevise
-            ? '보고서 수정 응답이 시간 초과(305초)로 중단되었습니다. 잠시 후 다시 시도해 주세요.'
-            : '후속 질문 응답이 시간 초과(305초)로 중단되었습니다. 잠시 후 다시 시도해 주세요.';
-        } else if (name === 'TypeError') {
-          msg = '서버에 연결하지 못했습니다. 네트워크와 로그인 상태를 확인해 주세요.';
+        const abortedByUser = Boolean(abortHandle && abortHandle.stopped);
+        const timedOut = Boolean((abortHandle && abortHandle.timedOut) || name === 'TimeoutError');
+        if (abortedByUser) {
+          if (isRevise) {
+            // 수정 중지: 직전 저장된 보고서 본문·상태를 그대로 보존한다.
+            renderReportResult();
+            showToast('수정을 중지했습니다.', 'info');
+          }
+        } else {
+          let msg = err && err.message ? String(err.message) : (isRevise ? '보고서 수정에 실패했습니다.' : '후속 질문에 실패했습니다.');
+          if (timedOut || name === 'AbortError') {
+            msg = isRevise
+              ? '보고서 수정 응답이 시간 초과(305초)로 중단되었습니다. 잠시 후 다시 시도해 주세요.'
+              : '후속 질문 응답이 시간 초과(305초)로 중단되었습니다. 잠시 후 다시 시도해 주세요.';
+          } else if (name === 'TypeError') {
+            msg = '서버에 연결하지 못했습니다. 네트워크와 로그인 상태를 확인해 주세요.';
+          }
+          showToast(msg, 'error');
         }
-        showToast(msg, 'error');
       } finally {
+        if (abortHandle) abortHandle.clear();
+        if (reportState.abortHandle === abortHandle) reportState.abortHandle = null;
+        hideReportStopBar();
         reportState.followupRunning = false;
         updateReportFollowupUI();
       }
@@ -1768,6 +2015,8 @@
       if (m.generatedAt) subParts.push(`생성 ${escapeHtml(String(m.generatedAt))}`);
       subParts.push(`모델 ${escapeHtml(String(REPORT_MODEL_LABELS[m.model] || m.model || REPORT_MODEL_DISPLAY))}`);
       const body = renderReportMarkdown(markdown);
+      let chartHtml = '';
+      try { chartHtml = buildReportChartSvgHtml(getReportChartAnalysis()); } catch (e) { chartHtml = ''; }
       const css = [
         '*{box-sizing:border-box}',
         'body{margin:0;background:#f7f7f5;color:#1e293b;font-family:"Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;line-height:1.7}',
@@ -1792,9 +2041,14 @@
         '.report-markdown table.report-table{width:100%;border-collapse:collapse;font-size:13px}',
         '.report-markdown table.report-table th{background:#f8fafc;color:#334155;font-weight:700;text-align:left;padding:7px 9px;border:1px solid #e2e8f0}',
         '.report-markdown table.report-table td{padding:6px 9px;border:1px solid #e2e8f0;color:#334155;vertical-align:top}',
+        '.report-chart{margin:0 0 22px;padding:16px 18px 14px;border:1px solid #e0e7ff;border-radius:12px;background:#fafbff}',
+        '.report-chart-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px;margin-bottom:10px}',
+        '.report-chart-title{margin:0;font-size:15px;font-weight:800;color:#1e1b4b}',
+        '.report-chart-sub{font-size:12px;color:#64748b}',
+        '.report-chart-svg{display:block;width:100%;max-width:100%;height:auto}',
         '@media print{body{background:#fff}.report-doc{padding:0;max-width:none}.report-markdown h2{page-break-after:avoid}}',
       ].join('\n');
-      return `<!DOCTYPE html>\n<html lang="ko">\n<head>\n<meta charset="UTF-8" />\n<meta name="viewport" content="width=device-width, initial-scale=1.0" />\n<title>${docTitle}</title>\n<style>\n${css}\n</style>\n</head>\n<body>\n<main class="report-doc">\n<header class="report-doc-header">\n<h1>${docTitle}</h1>\n<p>${subParts.join(' · ')}</p>\n</header>\n<article class="report-markdown">\n${body}\n</article>\n</main>\n</body>\n</html>\n`;
+      return `<!DOCTYPE html>\n<html lang="ko">\n<head>\n<meta charset="UTF-8" />\n<meta name="viewport" content="width=device-width, initial-scale=1.0" />\n<title>${docTitle}</title>\n<style>\n${css}\n</style>\n</head>\n<body>\n<main class="report-doc">\n<header class="report-doc-header">\n<h1>${docTitle}</h1>\n<p>${subParts.join(' · ')}</p>\n</header>\n${chartHtml ? chartHtml + '\n' : ''}<article class="report-markdown">\n${body}\n</article>\n</main>\n</body>\n</html>\n`;
     }
 
     function downloadReportBlob(filename, content, mime) {
@@ -2114,7 +2368,13 @@
       if (errorBox) errorBox.classList.add('hidden');
       const truncBanner = document.getElementById('reportTruncatedBanner');
       if (truncBanner) truncBanner.classList.toggle('hidden', reportState.truncated !== true);
-      if (content) content.innerHTML = renderReportMarkdown(reportState.markdown);
+      if (content) {
+        content.innerHTML = (typeof composeReportContentHtml === 'function')
+          ? composeReportContentHtml(reportState.markdown)
+          : renderReportMarkdown(reportState.markdown);
+        // 스트리밍 중 맨 아래로 따라갔던 스크롤을 최종 결과 렌더 시 맨 위(차트·제목)로 돌린다.
+        if (content.parentElement && typeof content.parentElement.scrollTop === 'number') content.parentElement.scrollTop = 0;
+      }
       if (metaEl) {
         metaEl.textContent = buildReportFooterInfo({
           model: reportState.model,
@@ -2224,6 +2484,9 @@
       if (reportState.running) return;
       hideReportStartPanel();
       reportState.running = true;
+      const abortHandle = createReportAbort(REPORT_GENERATE_TIMEOUT_MS);
+      reportState.abortHandle = abortHandle;
+      showReportStopBar('generate');
       const errorBox = document.getElementById('reportErrorBox');
       const content = document.getElementById('reportContent');
       const metaEl = document.getElementById('reportFooterMeta');
@@ -2267,7 +2530,7 @@
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...scBuildAuthHeaders(endpoint) },
           body: bodyText,
-          signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(REPORT_GENERATE_TIMEOUT_MS) : undefined,
+          signal: abortHandle.signal,
         });
         let data = null;
         const resContentType = (res && res.headers && typeof res.headers.get === 'function') ? String(res.headers.get('content-type') || '') : '';
@@ -2296,6 +2559,7 @@
                 if (step2) step2.textContent = '2단계: AI 분석·구성 중…';
               },
               onDelta: onStreamDelta,
+              signal: abortHandle.signal,
             });
           } finally {
             if (live.timer && typeof clearTimeout === 'function') clearTimeout(live.timer);
@@ -2343,14 +2607,26 @@
         renderReportResult();
       } catch (err) {
         const name = err && err.name ? String(err.name) : '';
-        let msg = err && err.message ? String(err.message) : '보고서를 생성하지 못했습니다.';
-        if (name === 'TimeoutError' || name === 'AbortError') {
-          msg = 'AI 보고서 작성이 시간 초과(305초)로 중단되었습니다. 잠시 후 다시 생성해 주세요.';
-        } else if (name === 'TypeError') {
-          msg = '서버에 연결하지 못했습니다. 네트워크와 로그인 상태를 확인해 주세요.';
+        const abortedByUser = Boolean(abortHandle && abortHandle.stopped);
+        const timedOut = Boolean((abortHandle && abortHandle.timedOut) || name === 'TimeoutError');
+        if (abortedByUser) {
+          // 생성 중지: 오류 배너 대신 중립 안내만 남기고 시작 패널로 되돌린다.
+          setReportModalProgress(0);
+          showReportStartPanel();
+          showToast('생성을 중지했습니다.', 'info');
+        } else {
+          let msg = err && err.message ? String(err.message) : '보고서를 생성하지 못했습니다.';
+          if (timedOut || name === 'AbortError') {
+            msg = 'AI 보고서 작성이 시간 초과(305초)로 중단되었습니다. 잠시 후 다시 생성해 주세요.';
+          } else if (name === 'TypeError') {
+            msg = '서버에 연결하지 못했습니다. 네트워크와 로그인 상태를 확인해 주세요.';
+          }
+          showReportError(msg);
         }
-        showReportError(msg);
       } finally {
+        abortHandle.clear();
+        if (reportState.abortHandle === abortHandle) reportState.abortHandle = null;
+        hideReportStopBar();
         reportState.running = false;
         updateReportActionButtons();
       }

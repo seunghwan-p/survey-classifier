@@ -644,7 +644,7 @@
               ...(q.multiSelect ? { multiSelect: true } : {}),
             })),
           }),
-          signal: AbortSignal.timeout(35000),
+          signal: AbortSignal.timeout(65000),
         });
         if (!res.ok) return null;
         const data = await res.json().catch(() => null);
